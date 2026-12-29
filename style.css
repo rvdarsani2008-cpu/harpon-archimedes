@@ -147,6 +147,16 @@ body {
   box-shadow: 0 0 8px rgba(85, 214, 230, 0.6);
 }
 
+.tension-track {
+  border-color: rgba(242, 207, 126, 0.45);
+}
+
+.tension-fill {
+  background: linear-gradient(90deg, #4ec468, #f2cf7e, #e85d5d);
+  box-shadow: 0 0 8px rgba(242, 207, 126, 0.5);
+  transition: width 0.08s linear;
+}
+
 .brass-btn {
   background: linear-gradient(180deg, rgba(212, 161, 76, 0.28), rgba(122, 84, 29, 0.38));
   border: 1px solid var(--glass-border);

@@ -12,6 +12,8 @@
   // HUD Elements
   const hudCisternFill = document.getElementById('hud-cistern-fill');
   const hudCisternPct = document.getElementById('hud-cistern-pct');
+  const hudTensionFill = document.getElementById('hud-tension-fill');
+  const hudTensionPct = document.getElementById('hud-tension-pct');
   const hudParcels = document.getElementById('hud-parcels');
   const hudWinch = document.getElementById('hud-winch');
   const hudScore = document.getElementById('hud-score');
@@ -41,6 +43,8 @@
     pumpBoostTimer: 0,
     soundEnabled: true,
     shake: 0,
+    cableTension: 0,
+    snapCooldown: 0,
   };
 
   // Input
@@ -369,10 +373,48 @@
     updateHUD();
   }
 
+  function snapCable() {
+    state.cableTension = 0;
+    state.snapCooldown = 1.1;
+    state.shake = 10;
+    playTone(140, 0.28, 'sawtooth', 0.12, 48);
+
+    // Drop any parcel attached to the harpoon tether
+    if (harpoon.attachedParcel) {
+      const p = harpoon.attachedParcel;
+      p.snagged = false;
+      p.falling = true;
+      p.vy = -40;
+      addParticles(p.x, p.y, 16, '#f2cf7e', 140, 0.55);
+      addFloatingText(p.x, p.y - 22, 'CABLE SNAPPED!', '#ff6b6b');
+      harpoon.attachedParcel = null;
+      harpoon.state = 'retracting';
+    }
+
+    // Drop any parcel riding on a screw-pump winch
+    for (const wp of waterParcels) {
+      if (wp.onWinch) {
+        wp.onWinch = false;
+        wp.falling = true;
+        wp.vy = -30;
+        addParticles(wp.x, wp.y, 14, '#ff6b6b', 130, 0.55);
+        addFloatingText(wp.x, wp.y - 22, 'CABLE SNAPPED!', '#ff6b6b');
+      }
+    }
+    updateHUD();
+  }
+
   function updateHUD() {
     const avgFill = Math.round(((cisterns[0].fill + cisterns[1].fill) * 0.5) * 100);
     hudCisternFill.style.width = `${avgFill}%`;
     hudCisternPct.textContent = `${avgFill}%`;
+    const tensionPct = Math.round(state.cableTension * 100);
+    if (hudTensionFill) hudTensionFill.style.width = `${tensionPct}%`;
+    if (hudTensionPct) {
+      hudTensionPct.textContent = state.snapCooldown > 0 ? 'SNAP!' : `${tensionPct}%`;
+      hudTensionPct.style.color =
+        tensionPct >= 75 || state.snapCooldown > 0 ? '#ff6b6b' : tensionPct >= 45 ? '#f2cf7e' : '#f8f3e6';
+    }
     hudParcels.textContent = `${state.parcelsDelivered} / ${state.parcelGoal}`;
     hudScore.textContent = String(state.score).padStart(4, '0');
     hudWinch.textContent =
@@ -473,6 +515,25 @@
     // Winch cable realistic sway & keyboard/mouse winding
     const winding = state.started && (keys.has('KeyE') || mouse.down);
     const unwinding = state.started && keys.has('KeyQ');
+
+    // Cable tension system
+    if (state.snapCooldown > 0) {
+      state.snapCooldown = Math.max(0, state.snapCooldown - dt);
+    } else {
+      const haulingLoad = harpoon.state === 'attached' || waterParcels.some((wp) => wp.onWinch);
+      const excessPull = winding || state.pumpBoost;
+      if (excessPull && haulingLoad) {
+        state.cableTension = Math.min(1, state.cableTension + dt * (state.pumpBoost ? 0.58 : 0.44));
+        if (state.cableTension >= 1) {
+          snapCable();
+        }
+      } else if (excessPull) {
+        state.cableTension = Math.min(0.72, state.cableTension + dt * 0.22);
+      } else {
+        state.cableTension = Math.max(0, state.cableTension - dt * (unwinding ? 0.65 : 0.38));
+      }
+    }
+    updateHUD();
     for (const wc of winchCables) {
       if (wc.sway === undefined) {
         wc.sway = 0;
@@ -525,6 +586,21 @@
             addParticles(wp.x, wp.y, 10, '#f2cf7e', 75, 0.45);
             break;
           }
+        }
+        continue;
+      }
+
+      if (wp.falling) {
+        wp.vy = (wp.vy || 0) + 520 * dt;
+        wp.y += wp.vy * dt;
+        const dockFloor = wp.x < 280 ? 382 : wp.x > 700 ? 420 : 444;
+        if (wp.y >= dockFloor) {
+          wp.y = dockFloor;
+          wp.baseY = dockFloor;
+          wp.vy = 0;
+          wp.falling = false;
+          addParticles(wp.x, wp.y, 8, '#55d6e6', 70, 0.4);
+          playTone(220, 0.12, 'sine', 0.06, 140);
         }
         continue;
       }
