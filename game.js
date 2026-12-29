@@ -531,11 +531,30 @@
 
       if (wp.onWinch) {
         const sp = screwPumps[wp.winchIdx];
-        wp.winchT += dt * Math.max(0.18, sp.spin * 0.55);
+        if (sp.spin > 0.35) {
+          // Screw-pump rotation lifts the water parcel upward
+          wp.vy = 0;
+          wp.winchT += dt * sp.spin * 0.52;
+        } else {
+          // Gravity pulls the water parcel downward when lifting stops
+          wp.vy = Math.min(1.1, (wp.vy || 0) + 0.95 * dt);
+          wp.winchT -= wp.vy * dt;
+          if (Math.random() < 0.25) {
+            addParticles(wp.x, wp.y + wp.r, 1, '#55d6e6', 25, 0.3);
+          }
+        }
         wp.x = sp.x1 + (sp.x2 - sp.x1) * wp.winchT;
         wp.y = sp.y1 + (sp.y2 - sp.y1) * wp.winchT;
         if (wp.winchT >= 1) {
           deliverParcel(wp);
+        } else if (wp.winchT <= 0) {
+          // Returned to the lower dock basin under gravity
+          wp.onWinch = false;
+          wp.winchT = 0;
+          wp.vy = 0;
+          wp.baseY = wp.y;
+          addParticles(wp.x, wp.y, 6, '#55d6e6', 50, 0.35);
+          addFloatingText(wp.x, wp.y - 16, 'GRAVITY!', '#ffcf5c');
         }
         continue;
       }
