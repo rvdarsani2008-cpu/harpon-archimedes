@@ -32,6 +32,7 @@
   const victoryOverlay = document.getElementById('victory-overlay');
   const victoryStats = document.getElementById('victory-stats');
   const btnReplay = document.getElementById('btn-replay');
+  const btnNextLevel = document.getElementById('btn-next-level');
 
   // Logical World Coordinates (scaled responsively to fill viewport)
   const WORLD_W = 1280;
@@ -144,7 +145,9 @@
     ropePoints: [],
   };
 
-  function buildWorld() {
+  function buildWorld(levelNum = 1) {
+    state.level = levelNum;
+    state.parcelGoal = levelNum === 2 ? 16 : 12;
     state.score = 0;
     state.won = false;
     state.elapsed = 0;
@@ -259,6 +262,20 @@
     player.carriedParcel = null;
     harpoon.state = 'ready';
     harpoon.attachedParcel = null;
+
+    // Level 2: two separate lifting lanes & higher difficulty requiring both cistern targets
+    if (state.level === 2) {
+      for (const p of floatingPlatforms) {
+        if (p.moveAmp) {
+          p.moveFreq *= 1.45;
+          p.moveAmp *= 1.15;
+        }
+      }
+      cisterns[0].fill = 0.2;
+      cisterns[0].targetFill = 0.2;
+      cisterns[1].fill = 0.2;
+      cisterns[1].targetFill = 0.2;
+    }
 
     // Spawn buoyant Water Parcels at the lower dock catch-basins
     waterParcels = [];
@@ -397,8 +414,10 @@
     spawnWaterParcel();
     updateHUD();
 
-    // Level 1 winning condition
-    if (!state.won && state.parcelsDelivered >= state.parcelGoal) {
+    // Level winning condition
+    const bothFull = cisterns[0].targetFill >= 0.99 && cisterns[1].targetFill >= 0.99;
+    const wonNow = state.level === 2 ? bothFull : state.parcelsDelivered >= state.parcelGoal;
+    if (!state.won && wonNow) {
       state.won = true;
       state.spotlightEnabled = false;
       if (spotlightStateEl) spotlightStateEl.textContent = 'OFF';
@@ -412,6 +431,13 @@
       const secs = Math.floor(state.elapsed);
       const mm = String(Math.floor(secs / 60)).padStart(2, '0');
       const ss = String(secs % 60).padStart(2, '0');
+      const heading = victoryOverlay ? victoryOverlay.querySelector('h2') : null;
+      if (heading) {
+        heading.textContent = state.level === 2 ? 'LEVEL 2 COMPLETE!' : 'LEVEL 1 COMPLETE!';
+      }
+      if (btnNextLevel) {
+        btnNextLevel.style.display = state.level === 2 ? 'none' : 'inline-block';
+      }
       if (victoryStats) {
         victoryStats.innerHTML = `You delivered <strong>${state.parcelsDelivered} / ${state.parcelGoal}</strong> water parcels!<br>Time: <strong>${mm}:${ss}</strong> · Score: <strong>${state.score}</strong>`;
       }
@@ -1880,9 +1906,19 @@
 
   if (btnReplay) {
     btnReplay.addEventListener('click', () => {
-      buildWorld();
+      buildWorld(state.level);
       state.started = true;
       playTone(330, 0.22, 'sine', 0.09, 550);
+    });
+  }
+
+  if (btnNextLevel) {
+    btnNextLevel.addEventListener('click', () => {
+      buildWorld(2);
+      state.started = true;
+      state.spotlightEnabled = true;
+      if (spotlightStateEl) spotlightStateEl.textContent = 'ON';
+      playTone(392, 0.2, 'triangle', 0.1, 587);
     });
   }
 
