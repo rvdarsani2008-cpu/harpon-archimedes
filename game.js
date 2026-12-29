@@ -430,15 +430,17 @@
 
     // Archimedes Screw-Pumps rotation & water lift bubbles
     const holdingCrank = state.started && keys.has('KeyE');
+    const rotatingWithKeys =
+      state.started && (keys.has('KeyA') || keys.has('KeyD') || keys.has('ArrowLeft') || keys.has('ArrowRight'));
     const px = player.x + player.w * 0.5;
     const py = player.y + player.h * 0.5;
 
     for (const pump of screwPumps) {
       const distToIntake = Math.hypot(px - pump.x1, py - pump.y1);
-      const isPlayerCranking = (holdingCrank && distToIntake < 260) || state.pumpBoost;
+      const isPlayerCranking = (holdingCrank && distToIntake < 260) || rotatingWithKeys || state.pumpBoost;
       pump.cranking = isPlayerCranking;
 
-      const targetSpin = isPlayerCranking ? 1.65 : 0.18;
+      const targetSpin = isPlayerCranking ? (rotatingWithKeys ? 1.45 : 1.75) : 0.18;
       pump.spin += (targetSpin - pump.spin) * Math.min(1, dt * 4.5);
 
       if (isPlayerCranking) {
@@ -468,8 +470,8 @@
       c.wavePhase += dt * (state.pumpBoost ? 4.2 : 2.2);
     }
 
-    // Winch cable realistic sway & winding/unwinding
-    const winding = state.started && keys.has('KeyE');
+    // Winch cable realistic sway & keyboard/mouse winding
+    const winding = state.started && (keys.has('KeyE') || mouse.down);
     const unwinding = state.started && keys.has('KeyQ');
     for (const wc of winchCables) {
       if (wc.sway === undefined) {
@@ -1618,8 +1620,13 @@
       const pt = screenToWorld(e.clientX, e.clientY);
       mouse.x = pt.x;
       mouse.y = pt.y;
+      mouse.down = true;
       fireHarpoon();
     }
+  });
+
+  window.addEventListener('mouseup', (e) => {
+    if (e.button === 0) mouse.down = false;
   });
 
   btnStart.addEventListener('click', () => {
