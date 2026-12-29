@@ -223,13 +223,15 @@
     player.vx = 0;
     player.vy = 0;
     player.onGround = false;
+    player.carriedParcel = null;
     harpoon.state = 'ready';
     harpoon.attachedParcel = null;
 
-    // Spawn buoyant Water Parcels drifting around the cloud dock
+    // Spawn buoyant Water Parcels at the lower dock catch-basins
     waterParcels = [];
-    for (let i = 0; i < 6; i++) {
-      spawnWaterParcel(i * 210 + 110);
+    const spawnSpots = [160, 225, 390, 520, 810, 900];
+    for (let i = 0; i < spawnSpots.length; i++) {
+      spawnWaterParcel(spawnSpots[i]);
     }
 
     particles = [];
@@ -238,17 +240,30 @@
   }
 
   function spawnWaterParcel(customX = null) {
-    const x = customX !== null ? customX : 120 + Math.random() * (WORLD_W - 240);
-    const y = 300 + Math.random() * 260;
+    // Lower dock spawn zones (left_dock, main dock, right_dock)
+    const zones = [
+      { x: 165, y: 382 },
+      { x: 390, y: 444 },
+      { x: 540, y: 444 },
+      { x: 830, y: 420 },
+    ];
+    const z = zones[Math.floor(Math.random() * zones.length)];
+    const x = customX !== null ? customX : z.x + (Math.random() - 0.5) * 60;
+    const y = customX !== null ? (x < 280 ? 382 : x > 700 ? 420 : 444) : z.y;
     waterParcels.push({
       x,
       y,
       baseY: y,
-      r: 16 + Math.random() * 5,
-      vx: (Math.random() < 0.5 ? -1 : 1) * (10 + Math.random() * 14),
+      r: 15 + Math.random() * 4,
+      vx: (Math.random() < 0.5 ? -1 : 1) * (6 + Math.random() * 8),
       vy: 0,
       phase: Math.random() * Math.PI * 2,
       snagged: false,
+      carried: false,
+      onWinch: false,
+      winchIdx: -1,
+      winchT: 0,
+      winchDir: 1,
       value: 100,
     });
   }
@@ -440,14 +455,63 @@
       }
     }
 
-    // Water parcels drift
-    for (const wp of waterParcels) {
+    // Water parcels drift, carried by player, or riding winch-tether cables
+    for (let i = waterParcels.length - 1; i >= 0; i--) {
+      const wp = waterParcels[i];
       if (wp.snagged) continue;
+
+      if (wp.carried) {
+        wp.x = player.x + player.w * 0.5;
+        wp.y = player.y - 16;
+        // Auto-attach to winch-tether system when near a screw-pump intake or overhead cable hook
+        for (let pIdx = 0; pIdx < screwPumps.length; pIdx++) {
+          const sp = screwPumps[pIdx];
+          if (Math.hypot(wp.x - sp.x1, wp.y - sp.y1) < 58) {
+            wp.carried = false;
+            player.carriedParcel = null;
+            wp.onWinch = true;
+            wp.winchIdx = pIdx; // ride up to upper cistern via cable/pump
+            wp.winchT = 0;
+            player.interactTimer = 0.6;
+            playTone(520, 0.14, 'triangle', 0.08, 720);
+            addFloatingText(wp.x, wp.y - 16, 'ATTACHED!', '#f2cf7e');
+            addParticles(wp.x, wp.y, 10, '#f2cf7e', 75, 0.45);
+            break;
+          }
+        }
+        continue;
+      }
+
+      if (wp.onWinch) {
+        const sp = screwPumps[wp.winchIdx];
+        wp.winchT += dt * (state.pumpBoost ? 0.95 : 0.48);
+        wp.x = sp.x1 + (sp.x2 - sp.x1) * wp.winchT;
+        wp.y = sp.y1 + (sp.y2 - sp.y1) * wp.winchT;
+        if (wp.winchT >= 1) {
+          deliverParcel(wp);
+        }
+        continue;
+      }
+
       wp.phase += dt * 1.8;
       wp.x += wp.vx * dt;
-      wp.y = wp.baseY + Math.sin(wp.phase) * 14;
-      if (wp.x < 70) { wp.x = 70; wp.vx = Math.abs(wp.vx); }
-      if (wp.x > WORLD_W - 70) { wp.x = WORLD_W - 70; wp.vx = -Math.abs(wp.vx); }
+      wp.y = wp.baseY + Math.sin(wp.phase) * 8;
+      // Gently patrol lower dock bounds
+      if (wp.x < 95) { wp.x = 95; wp.vx = Math.abs(wp.vx); }
+      if (wp.x > WORLD_W - 95) { wp.x = WORLD_W - 95; wp.vx = -Math.abs(wp.vx); }
+
+      // Player direct pickup at the lower dock when walking right up to a parcel
+      if (state.started && !player.carriedParcel) {
+        const px = player.x + player.w * 0.5;
+        const py = player.y + player.h * 0.5;
+        if (Math.hypot(wp.x - px, wp.y - py) < 34) {
+          wp.carried = true;
+          player.carriedParcel = wp;
+          player.interactTimer = 0.35;
+          playTone(390, 0.1, 'sine', 0.07, 520);
+          addFloatingText(wp.x, wp.y - 18, 'TO PUMP →', '#55d6e6');
+        }
+      }
     }
 
     // Player physics & controls (active once started)
@@ -1213,6 +1277,15 @@
     ctx.beginPath();
     ctx.ellipse(-wp.r * 0.32, -wp.r * 0.32, wp.r * 0.28, wp.r * 0.16, -0.6, 0, Math.PI * 2);
     ctx.fill();
+
+    // Winch-tether clip ring when riding or carried
+    if (wp.onWinch || wp.carried) {
+      ctx.strokeStyle = '#f2cf7e';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(0, -wp.r - 4, 5, 0, Math.PI * 2);
+      ctx.stroke();
+    }
 
     ctx.restore();
   }
