@@ -12,6 +12,10 @@
   // HUD Elements
   const hudCisternFill = document.getElementById('hud-cistern-fill');
   const hudCisternPct = document.getElementById('hud-cistern-pct');
+  const hudLiftFill = document.getElementById('hud-lift-fill');
+  const hudLiftPct = document.getElementById('hud-lift-pct');
+  const hudLevel = document.getElementById('hud-level');
+  const hudTimer = document.getElementById('hud-timer');
   const hudTensionFill = document.getElementById('hud-tension-fill');
   const hudTensionPct = document.getElementById('hud-tension-pct');
   const hudParcels = document.getElementById('hud-parcels');
@@ -38,6 +42,8 @@
   const state = {
     started: false,
     time: 0,
+    elapsed: 0,
+    level: 1,
     score: 0,
     parcelsDelivered: 0,
     parcelGoal: 12,
@@ -415,9 +421,27 @@
   }
 
   function updateHUD() {
+    if (hudLevel) hudLevel.textContent = String(state.level);
+    if (hudTimer) {
+      const secs = Math.floor(state.elapsed);
+      const mm = String(Math.floor(secs / 60)).padStart(2, '0');
+      const ss = String(secs % 60).padStart(2, '0');
+      hudTimer.textContent = `${mm}:${ss}`;
+    }
+
     const avgFill = Math.round(((cisterns[0].fill + cisterns[1].fill) * 0.5) * 100);
     hudCisternFill.style.width = `${avgFill}%`;
-    hudCisternPct.textContent = `${avgFill}%`;
+    hudCisternPct.textContent = avgFill >= 100 ? 'FULL' : `${avgFill}%`;
+
+    // Lifting progress (highest active parcel climbing a screw-pump)
+    let liftProg = 0;
+    for (const wp of waterParcels) {
+      if (wp.onWinch && wp.winchT > liftProg) liftProg = wp.winchT;
+    }
+    const liftPct = Math.round(liftProg * 100);
+    if (hudLiftFill) hudLiftFill.style.width = `${liftPct}%`;
+    if (hudLiftPct) hudLiftPct.textContent = `${liftPct}%`;
+
     const tensionPct = Math.round(state.cableTension * 100);
     if (hudTensionFill) hudTensionFill.style.width = `${tensionPct}%`;
     if (hudTensionPct) {
@@ -440,6 +464,7 @@
   // Update Simulation
   function update(dt) {
     state.time += dt;
+    if (state.started) state.elapsed += dt;
     if (state.shake > 0) state.shake = Math.max(0, state.shake - dt * 18);
 
     // Clouds drift
