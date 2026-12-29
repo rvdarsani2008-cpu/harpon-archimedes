@@ -29,6 +29,9 @@
   const btnReset = document.getElementById('btn-reset');
   const btnStart = document.getElementById('btn-start');
   const titleOverlay = document.getElementById('title-overlay');
+  const victoryOverlay = document.getElementById('victory-overlay');
+  const victoryStats = document.getElementById('victory-stats');
+  const btnReplay = document.getElementById('btn-replay');
 
   // Logical World Coordinates (scaled responsively to fill viewport)
   const WORLD_W = 1280;
@@ -41,6 +44,7 @@
   // Game State
   const state = {
     started: false,
+    won: false,
     time: 0,
     elapsed: 0,
     level: 1,
@@ -142,7 +146,12 @@
 
   function buildWorld() {
     state.score = 0;
+    state.won = false;
+    state.elapsed = 0;
     state.parcelsDelivered = 0;
+    state.cableTension = 0;
+    state.snapCooldown = 0;
+    if (victoryOverlay) victoryOverlay.classList.add('hidden');
     state.pumpBoost = false;
     state.pumpBoostTimer = 0;
     state.shake = 0;
@@ -387,6 +396,27 @@
     if (idx !== -1) waterParcels.splice(idx, 1);
     spawnWaterParcel();
     updateHUD();
+
+    // Level 1 winning condition
+    if (!state.won && state.parcelsDelivered >= state.parcelGoal) {
+      state.won = true;
+      state.spotlightEnabled = false;
+      if (spotlightStateEl) spotlightStateEl.textContent = 'OFF';
+      for (let i = 0; i < 6; i++) {
+        addParticles(180 + i * 180, 180 + (i % 2) * 80, 18, i % 2 === 0 ? '#55d6e6' : '#f2cf7e', 180, 1.4);
+      }
+      playTone(440, 0.16, 'triangle', 0.1, 554);
+      setTimeout(() => playTone(554, 0.16, 'triangle', 0.1, 659), 150);
+      setTimeout(() => playTone(659, 0.35, 'triangle', 0.12, 880), 300);
+
+      const secs = Math.floor(state.elapsed);
+      const mm = String(Math.floor(secs / 60)).padStart(2, '0');
+      const ss = String(secs % 60).padStart(2, '0');
+      if (victoryStats) {
+        victoryStats.innerHTML = `You delivered <strong>${state.parcelsDelivered} / ${state.parcelGoal}</strong> water parcels!<br>Time: <strong>${mm}:${ss}</strong> · Score: <strong>${state.score}</strong>`;
+      }
+      if (victoryOverlay) victoryOverlay.classList.remove('hidden');
+    }
   }
 
   function snapCable() {
@@ -1847,6 +1877,14 @@
     buildWorld();
     playTone(260, 0.15, 'triangle', 0.07, 180);
   });
+
+  if (btnReplay) {
+    btnReplay.addEventListener('click', () => {
+      buildWorld();
+      state.started = true;
+      playTone(330, 0.22, 'sine', 0.09, 550);
+    });
+  }
 
   // Boot
   resize();
