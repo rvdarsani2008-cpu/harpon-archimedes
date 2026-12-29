@@ -78,6 +78,9 @@
 
   // World Entities
   let clouds = [];
+  let floatingIslands = [];
+  let distantWhales = [];
+  let waterStations = [];
   let floatingPlatforms = [];
   let screwPumps = [];
   let cisterns = [];
@@ -133,6 +136,25 @@
         alpha: layer === 0 ? 0.45 : layer === 1 ? 0.62 : 0.82,
       });
     }
+
+    // Floating Islands in the sky background
+    floatingIslands = [
+      { x: 180, y: 215, rx: 92, ry: 30, depth: 58, hasWaterfall: true, hasTree: true, hasWindmill: false, bobPhase: 0.4 },
+      { x: 640, y: 170, rx: 118, ry: 34, depth: 74, hasWaterfall: true, hasTree: true, hasWindmill: true, bobPhase: 1.9 },
+      { x: 1110, y: 250, rx: 86, ry: 26, depth: 54, hasWaterfall: false, hasTree: true, hasWindmill: false, bobPhase: 3.1 },
+    ];
+
+    // Distant Sky Whales gliding across the horizon
+    distantWhales = [
+      { x: 260, y: 120, scale: 0.34, speed: 12, phase: 0.5, hue: '#4c88b0', belly: '#b9e4f2' },
+      { x: 960, y: 195, scale: 0.24, speed: 8.5, phase: 2.2, hue: '#6c7ab8', belly: '#d2dcf7' },
+    ];
+
+    // Mechanical Water Stations on the dock flanks
+    waterStations = [
+      { x: 120, y: 368, label: 'INTAKE WHEEL', wheelAngle: 0, wheelDir: 1, gaugePhase: 0.2 },
+      { x: 848, y: 406, label: 'PRESSURE MILL', wheelAngle: 1.1, wheelDir: -1, gaugePhase: 1.7 },
+    ];
 
     // Gentle Sky-Whale moored beneath the Cloud Dock
     skyWhale = {
@@ -349,6 +371,20 @@
       if (c.x > WORLD_W + 240) c.x = -240;
     }
 
+    // Distant sky whales glide across the sky
+    for (const dw of distantWhales) {
+      dw.x += dw.speed * dt;
+      dw.phase += dt * 0.9;
+      if (dw.x > WORLD_W + 220) dw.x = -220;
+    }
+
+    // Mechanical water stations spin waterwheels & pulse gauges
+    const wheelMul = state.pumpBoost ? 2.4 : 1.0;
+    for (const ws of waterStations) {
+      ws.wheelAngle += dt * 1.6 * wheelMul * ws.wheelDir;
+      ws.gaugePhase += dt * (state.pumpBoost ? 4.5 : 1.8);
+    }
+
     // Sky-whale gentle swim
     skyWhale.phase += dt * 0.45;
     skyWhale.y = skyWhale.baseY + Math.sin(skyWhale.phase) * 12;
@@ -535,24 +571,263 @@
   // Rendering Helpers
   function drawSky() {
     const grad = ctx.createLinearGradient(0, 0, 0, WORLD_H);
-    grad.addColorStop(0, '#0f2d47');
-    grad.addColorStop(0.38, '#28648a');
-    grad.addColorStop(0.72, '#78b4c9');
-    grad.addColorStop(1, '#f0d8a8');
+    grad.addColorStop(0, '#2a7fd4');
+    grad.addColorStop(0.36, '#58b4e8');
+    grad.addColorStop(0.72, '#a7e2f2');
+    grad.addColorStop(1, '#ffe4b5');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, WORLD_W, WORLD_H);
 
-    // Sun halo
+    // Warm sunlit crepuscular rays
     const sunX = 1040;
-    const sunY = 148;
-    const halo = ctx.createRadialGradient(sunX, sunY, 12, sunX, sunY, 210);
-    halo.addColorStop(0, 'rgba(255, 245, 210, 0.92)');
-    halo.addColorStop(0.25, 'rgba(255, 224, 150, 0.45)');
-    halo.addColorStop(1, 'rgba(255, 210, 120, 0)');
+    const sunY = 128;
+    ctx.save();
+    ctx.translate(sunX, sunY);
+    for (let i = 0; i < 6; i++) {
+      const a = 2.0 + i * 0.24 + Math.sin(state.time * 0.25 + i) * 0.03;
+      ctx.rotate(a);
+      const rayGrad = ctx.createLinearGradient(0, 0, 620, 0);
+      rayGrad.addColorStop(0, 'rgba(255, 248, 210, 0.16)');
+      rayGrad.addColorStop(1, 'rgba(255, 248, 210, 0)');
+      ctx.fillStyle = rayGrad;
+      ctx.beginPath();
+      ctx.moveTo(0, -14);
+      ctx.lineTo(620, -48);
+      ctx.lineTo(620, 48);
+      ctx.lineTo(0, 14);
+      ctx.closePath();
+      ctx.fill();
+      ctx.rotate(-a);
+    }
+    ctx.restore();
+
+    // Sun halo
+    const halo = ctx.createRadialGradient(sunX, sunY, 16, sunX, sunY, 200);
+    halo.addColorStop(0, 'rgba(255, 252, 224, 0.96)');
+    halo.addColorStop(0.24, 'rgba(255, 232, 160, 0.48)');
+    halo.addColorStop(1, 'rgba(255, 215, 130, 0)');
     ctx.fillStyle = halo;
     ctx.beginPath();
-    ctx.arc(sunX, sunY, 210, 0, Math.PI * 2);
+    ctx.arc(sunX, sunY, 200, 0, Math.PI * 2);
     ctx.fill();
+  }
+
+  function drawFloatingIsland(isl) {
+    const by = isl.y + Math.sin(state.time * 0.55 + isl.bobPhase) * 6;
+    ctx.save();
+    ctx.translate(isl.x, by);
+
+    // Optional cascading sky waterfall
+    if (isl.hasWaterfall) {
+      const wfGrad = ctx.createLinearGradient(0, 6, 0, isl.depth + 85);
+      wfGrad.addColorStop(0, 'rgba(92, 224, 246, 0.8)');
+      wfGrad.addColorStop(0.7, 'rgba(165, 238, 252, 0.45)');
+      wfGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      ctx.fillStyle = wfGrad;
+      ctx.fillRect(-10, 6, 20, isl.depth + 85);
+
+      // Animated white foam streaks
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+      ctx.lineWidth = 2;
+      const foamOffset = (state.time * 38) % 24;
+      for (let y = 12 + foamOffset; y < isl.depth + 60; y += 24) {
+        ctx.beginPath();
+        ctx.moveTo(-4, y);
+        ctx.lineTo(-4, y + 10);
+        ctx.moveTo(5, y - 6);
+        ctx.lineTo(5, y + 4);
+        ctx.stroke();
+      }
+    }
+
+    // Layered sandstone / terracotta rock underside
+    const rockGrad = ctx.createLinearGradient(0, 0, 0, isl.depth);
+    rockGrad.addColorStop(0, '#c88959');
+    rockGrad.addColorStop(0.55, '#9e6844');
+    rockGrad.addColorStop(1, '#6f4b3c');
+    ctx.fillStyle = rockGrad;
+    ctx.beginPath();
+    ctx.moveTo(-isl.rx, 4);
+    ctx.lineTo(-isl.rx * 0.65, isl.depth * 0.62);
+    ctx.lineTo(-isl.rx * 0.18, isl.depth * 0.92);
+    ctx.lineTo(isl.rx * 0.12, isl.depth);
+    ctx.lineTo(isl.rx * 0.55, isl.depth * 0.68);
+    ctx.lineTo(isl.rx, 4);
+    ctx.closePath();
+    ctx.fill();
+
+    // Lush emerald grass cap
+    const grassGrad = ctx.createLinearGradient(0, -isl.ry, 0, 12);
+    grassGrad.addColorStop(0, '#72d46e');
+    grassGrad.addColorStop(1, '#3ca358');
+    ctx.fillStyle = grassGrad;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, isl.rx + 4, isl.ry, 0, Math.PI, 0, false);
+    ctx.lineTo(isl.rx + 4, 8);
+    ctx.quadraticCurveTo(isl.rx * 0.4, 16, 0, 10);
+    ctx.quadraticCurveTo(-isl.rx * 0.4, 18, -isl.rx - 4, 8);
+    ctx.closePath();
+    ctx.fill();
+
+    // Little adventure trees
+    if (isl.hasTree) {
+      for (const tx of [-isl.rx * 0.48, isl.rx * 0.44]) {
+        ctx.fillStyle = '#734b2c';
+        ctx.fillRect(tx - 3, -24, 6, 18);
+        ctx.fillStyle = '#4ec468';
+        ctx.beginPath();
+        ctx.arc(tx, -30, 13, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#82e088';
+        ctx.beginPath();
+        ctx.arc(tx - 4, -34, 7, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Mini educational windmill on center island
+    if (isl.hasWindmill) {
+      const mx = 12;
+      const my = -12;
+      ctx.fillStyle = '#f2e8cf';
+      ctx.beginPath();
+      ctx.moveTo(mx - 10, my);
+      ctx.lineTo(mx - 6, my - 34);
+      ctx.lineTo(mx + 6, my - 34);
+      ctx.lineTo(mx + 10, my);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#d16b4f';
+      ctx.beginPath();
+      ctx.moveTo(mx - 9, my - 34);
+      ctx.lineTo(mx, my - 46);
+      ctx.lineTo(mx + 9, my - 34);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.save();
+      ctx.translate(mx, my - 30);
+      ctx.rotate(state.time * 1.1);
+      ctx.fillStyle = '#f8f3e6';
+      ctx.strokeStyle = '#9c6e3b';
+      ctx.lineWidth = 1.5;
+      for (let i = 0; i < 4; i++) {
+        ctx.rotate(Math.PI * 0.5);
+        ctx.fillRect(2, -3, 22, 6);
+        ctx.strokeRect(2, -3, 22, 6);
+      }
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+
+  function drawDistantWhale(dw) {
+    const wy = dw.y + Math.sin(dw.phase) * 9;
+    ctx.save();
+    ctx.translate(dw.x, wy);
+    ctx.scale(dw.scale, dw.scale);
+    ctx.globalAlpha = 0.68;
+
+    // Gentle cloud wake behind whale
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.38)';
+    ctx.beginPath();
+    ctx.ellipse(-280, 0, 75, 16, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Whale body
+    ctx.fillStyle = dw.hue;
+    ctx.beginPath();
+    ctx.moveTo(-210, 0);
+    ctx.bezierCurveTo(-170, -68, -20, -72, 110, -34);
+    ctx.bezierCurveTo(185, -14, 225, -42, 255, -58);
+    ctx.lineTo(222, -4);
+    ctx.lineTo(252, 36);
+    ctx.bezierCurveTo(210, 26, 175, 14, 120, 18);
+    ctx.bezierCurveTo(15, 58, -140, 56, -210, 0);
+    ctx.closePath();
+    ctx.fill();
+
+    // Soft belly
+    ctx.fillStyle = dw.belly;
+    ctx.beginPath();
+    ctx.ellipse(-40, 20, 110, 22, 0.04, 0, Math.PI);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  function drawWaterStation(ws) {
+    ctx.save();
+    ctx.translate(ws.x, ws.y);
+
+    // Colorful station house (teal & brass adventure aesthetic)
+    ctx.fillStyle = '#2a6f8a';
+    ctx.strokeStyle = '#f2cf7e';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.roundRect(-24, -10, 48, 52, 6);
+    ctx.fill();
+    ctx.stroke();
+
+    // Copper pitched roof
+    ctx.fillStyle = '#c97848';
+    ctx.beginPath();
+    ctx.moveTo(-30, -10);
+    ctx.lineTo(0, -28);
+    ctx.lineTo(30, -10);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Spinning brass waterwheel
+    ctx.save();
+    ctx.translate(-24, 16);
+    ctx.rotate(ws.wheelAngle);
+    ctx.strokeStyle = '#f2cf7e';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(0, 0, 18, 0, Math.PI * 2);
+    ctx.stroke();
+    for (let i = 0; i < 6; i++) {
+      ctx.rotate(Math.PI / 3);
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(20, 0);
+      ctx.stroke();
+      ctx.fillStyle = '#55d6e6';
+      ctx.fillRect(15, -3, 7, 6);
+    }
+    ctx.restore();
+
+    // Round pressure gauge dial
+    ctx.fillStyle = '#f8f3e6';
+    ctx.beginPath();
+    ctx.arc(4, 10, 10, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#d4a14c';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    const needleAng = -0.8 + Math.sin(ws.gaugePhase) * 0.9;
+    ctx.strokeStyle = '#d14b4b';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(4, 10);
+    ctx.lineTo(4 + Math.cos(needleAng) * 7, 10 + Math.sin(needleAng) * 7);
+    ctx.stroke();
+
+    // Small educational plaque label
+    ctx.fillStyle = 'rgba(20, 40, 58, 0.8)';
+    ctx.beginPath();
+    ctx.roundRect(-42, -46, 84, 15, 4);
+    ctx.fill();
+    ctx.fillStyle = '#f2cf7e';
+    ctx.font = 'bold 8.5px Segoe UI, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(ws.label, 0, -35.5);
+
+    ctx.restore();
   }
 
   function drawCloud(c) {
@@ -1014,10 +1289,13 @@
 
     drawSky();
     clouds.filter((c) => c.layer === 0).forEach(drawCloud);
+    distantWhales.forEach(drawDistantWhale);
+    floatingIslands.forEach(drawFloatingIsland);
     drawSkyWhale();
     clouds.filter((c) => c.layer === 1).forEach(drawCloud);
 
     drawWinchCables();
+    waterStations.forEach(drawWaterStation);
     screwPumps.forEach(drawScrewPump);
     cisterns.forEach(drawCistern);
     floatingPlatforms.forEach(drawPlatform);
