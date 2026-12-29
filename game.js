@@ -468,12 +468,35 @@
       c.wavePhase += dt * (state.pumpBoost ? 4.2 : 2.2);
     }
 
-    // Winch cable swaying hooks
+    // Winch cable realistic sway & winding/unwinding
+    const winding = state.started && keys.has('KeyE');
+    const unwinding = state.started && keys.has('KeyQ');
     for (const wc of winchCables) {
+      if (wc.sway === undefined) {
+        wc.sway = 0;
+        wc.swayVel = 0;
+      }
       if (wc.hasHook) {
-        wc.hookT += dt * 0.09 * wc.hookDir;
-        if (wc.hookT > 0.82) { wc.hookT = 0.82; wc.hookDir = -1; }
-        if (wc.hookT < 0.18) { wc.hookT = 0.18; wc.hookDir = 1; }
+        if (winding) {
+          wc.hookT = Math.max(0.16, wc.hookT - dt * 0.24);
+          wc.sag = Math.max(16, wc.sag - dt * 28);
+          wc.swayVel += Math.sin(state.time * 7) * 0.9 * dt;
+        } else if (unwinding) {
+          wc.hookT = Math.min(0.84, wc.hookT + dt * 0.24);
+          wc.sag = Math.min(62, wc.sag + dt * 28);
+          wc.swayVel -= Math.sin(state.time * 5) * 0.6 * dt;
+        } else {
+          wc.hookT += dt * 0.05 * wc.hookDir;
+          if (wc.hookT > 0.82) { wc.hookT = 0.82; wc.hookDir = -1; }
+          if (wc.hookT < 0.18) { wc.hookT = 0.18; wc.hookDir = 1; }
+          // Relax sag gently toward neutral
+          wc.sag += (36 - wc.sag) * Math.min(1, dt * 1.5);
+        }
+        // Damped harmonic pendulum sway
+        const spring = -wc.sway * 10;
+        const damping = -wc.swayVel * 2.2;
+        wc.swayVel += (spring + damping) * dt;
+        wc.sway += wc.swayVel * dt;
       }
     }
 
@@ -1053,22 +1076,26 @@
         ctx.stroke();
       }
 
-      // Moving winch hook
+      // Moving winch hook with realistic pendulum tether
       if (wc.hasHook) {
         const t = wc.hookT;
         const hx = (1 - t) * (1 - t) * wc.x1 + 2 * (1 - t) * t * midX + t * t * wc.x2;
         const hy = (1 - t) * (1 - t) * wc.y1 + 2 * (1 - t) * t * midY + t * t * wc.y2;
+        const tetherLen = 28 + (wc.sag - 16) * 0.65;
+        const swayX = (wc.sway || 0) * 18;
+        const tipX = hx + swayX;
+        const tipY = hy + tetherLen;
 
         ctx.fillStyle = '#d4a14c';
-        ctx.fillRect(hx - 4, hy - 4, 8, 12);
+        ctx.fillRect(hx - 5, hy - 4, 10, 12);
         ctx.strokeStyle = '#f2cf7e';
         ctx.lineWidth = 2;
         ctx.beginPath();
         ctx.moveTo(hx, hy + 8);
-        ctx.lineTo(hx, hy + 28);
+        ctx.quadraticCurveTo(hx + swayX * 0.4, hy + tetherLen * 0.55, tipX, tipY);
         ctx.stroke();
         ctx.beginPath();
-        ctx.arc(hx, hy + 32, 5, 0, Math.PI);
+        ctx.arc(tipX, tipY + 4, 5.5, 0, Math.PI);
         ctx.stroke();
       }
     }
