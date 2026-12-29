@@ -90,7 +90,7 @@
   let floatingTexts = [];
   let skyWhale = null;
 
-  // Player (Brass-helmeted Harpooner)
+  // Player (Small Mechanical Winch Operator Automaton)
   const player = {
     x: 420,
     y: 430,
@@ -102,6 +102,10 @@
     facing: 1,
     aimAngle: -0.35,
     walkPhase: 0,
+    idlePhase: 0,
+    keyAngle: 0,
+    interactTimer: 0,
+    steamTimer: 0,
   };
 
   // Harpoon & Winch Tether
@@ -314,9 +318,11 @@
 
   function togglePumpBoost() {
     state.pumpBoost = !state.pumpBoost;
+    player.interactTimer = 0.7;
     if (state.pumpBoost) {
       state.pumpBoostTimer = 6.0;
       playTone(220, 0.2, 'triangle', 0.08, 440);
+      addParticles(player.x + player.w * 0.5, player.y + 8, 8, '#f8f3e6', 55, 0.45);
     } else {
       state.pumpBoostTimer = 0;
     }
@@ -491,6 +497,27 @@
         player.y = 380;
         player.vy = -120;
         addParticles(player.x + 14, player.y + 20, 12, '#ffffff', 90, 0.5);
+      }
+
+      // Mechanical operator animations (idle, walk, winch interaction)
+      const isMoving = Math.abs(player.vx) > 12;
+      const isInteracting = harpoon.state !== 'ready' || player.interactTimer > 0;
+      if (player.interactTimer > 0) player.interactTimer = Math.max(0, player.interactTimer - dt);
+
+      player.idlePhase += dt * (isMoving ? 1.5 : 3.2);
+      player.keyAngle += dt * (isInteracting ? 10 : isMoving ? 5.5 : 2.2);
+
+      player.steamTimer -= dt;
+      if (player.steamTimer <= 0) {
+        player.steamTimer = isInteracting ? 0.16 : isMoving ? 0.28 : 0.7;
+        addParticles(
+          player.x + player.w * 0.5 - player.facing * 10,
+          player.y + 12,
+          1,
+          'rgba(245, 250, 255, 0.85)',
+          24,
+          0.45
+        );
       }
 
       // Aim angle toward mouse
@@ -1232,42 +1259,103 @@
       ctx.restore();
     }
 
-    // Player body (aeronaut coat + brass helmet)
+    // Small Mechanical Winch Operator Character
+    const isMoving = Math.abs(player.vx) > 12;
+    const isInteracting = harpoon.state !== 'ready' || player.interactTimer > 0;
+    const idleBob = isMoving ? 0 : Math.sin(player.idlePhase) * 2.2;
+    const lean = isInteracting ? -player.facing * 0.12 : isMoving ? player.facing * 0.08 : 0;
+
     ctx.save();
-    ctx.translate(cx, player.y + player.h);
+    ctx.translate(cx, player.y + player.h + idleBob);
+    ctx.rotate(lean);
 
-    const step = Math.sin(player.walkPhase) * 5;
-    // Boots
-    ctx.fillStyle = '#2d1e12';
-    ctx.fillRect(-9 + step, -10, 7, 10);
-    ctx.fillRect(2 - step, -10, 7, 10);
-
-    // Coat
-    ctx.fillStyle = '#1f445c';
-    ctx.strokeStyle = '#d4a14c';
-    ctx.lineWidth = 1.5;
+    // Spinning brass wind-up key on back
+    ctx.save();
+    ctx.translate(-player.facing * 14, -22);
+    ctx.fillStyle = '#f2cf7e';
+    ctx.strokeStyle = '#7a541d';
+    ctx.lineWidth = 1.2;
+    ctx.fillRect(player.facing * 0 - 3, -2, 6, 4);
+    const keyLoopH = Math.max(2, Math.abs(Math.cos(player.keyAngle)) * 7);
     ctx.beginPath();
-    ctx.roundRect(-11, -30, 22, 22, 5);
+    ctx.ellipse(-player.facing * 6, -4, 4, keyLoopH, 0, 0, Math.PI * 2);
+    ctx.ellipse(-player.facing * 6, 4, 4, keyLoopH, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+
+    // Articulated little piston boots
+    const step = isMoving ? Math.sin(player.walkPhase) * 5.5 : 0;
+    const liftL = isMoving ? Math.max(0, Math.cos(player.walkPhase)) * 3 : 0;
+    const liftR = isMoving ? Math.max(0, -Math.cos(player.walkPhase)) * 3 : 0;
+    ctx.fillStyle = '#5c3c16';
+    ctx.strokeStyle = '#f2cf7e';
+    ctx.lineWidth = 1;
+    ctx.fillRect(-9 + step, -10 - liftL, 7, 10);
+    ctx.strokeRect(-9 + step, -10 - liftL, 7, 10);
+    ctx.fillRect(2 - step, -10 - liftR, 7, 10);
+    ctx.strokeRect(2 - step, -10 - liftR, 7, 10);
+
+    // Compact riveted brass & teal chassis torso
+    ctx.fillStyle = '#256c85';
+    ctx.strokeStyle = '#f2cf7e';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(-12, -29, 24, 21, 6);
     ctx.fill();
     ctx.stroke();
 
-    // Brass Diving/Sky Helmet
+    // Chest winch crank dial (spins during interaction!)
+    ctx.save();
+    ctx.translate(player.facing * 2, -19);
+    ctx.rotate(isInteracting ? player.keyAngle * 1.4 : player.idlePhase * 0.25);
+    ctx.strokeStyle = '#f2cf7e';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, 0, 5.5, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-5, 0);
+    ctx.lineTo(5, 0);
+    ctx.stroke();
+    ctx.restore();
+
+    // Round clockwork dome head + glowing antenna
     ctx.fillStyle = '#d4a14c';
     ctx.beginPath();
-    ctx.arc(0, -37, 10, 0, Math.PI * 2);
+    ctx.arc(0, -37, 10.5, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = '#55d6e6';
+    ctx.strokeStyle = '#7a541d';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // Antenna bobbing
+    const antTipX = -player.facing * 2 + Math.sin(player.idlePhase * 1.3) * 2;
+    ctx.strokeStyle = '#f2cf7e';
+    ctx.lineWidth = 1.8;
     ctx.beginPath();
-    ctx.arc(player.facing * 3, -37, 4.5, 0, Math.PI * 2);
+    ctx.moveTo(-player.facing * 2, -47);
+    ctx.lineTo(antTipX, -55);
+    ctx.stroke();
+    ctx.fillStyle = isInteracting ? '#ffdf6b' : '#55d6e6';
+    ctx.beginPath();
+    ctx.arc(antTipX, -56, 3, 0, Math.PI * 2);
     ctx.fill();
 
-    // Harpoon launcher arm
-    ctx.translate(0, -24);
+    // Glowing automaton visor eye
+    const visorPulse = 0.78 + Math.sin(player.idlePhase * 1.8) * 0.22;
+    ctx.fillStyle = isInteracting ? '#ffcf5c' : `rgba(85, 214, 230, ${visorPulse})`;
+    ctx.beginPath();
+    ctx.roundRect(player.facing * 1 - 3, -40, 8, 5.5, 2.5);
+    ctx.fill();
+
+    // Harpoon winch arm
+    ctx.translate(0, -23);
     ctx.rotate(player.aimAngle);
     ctx.fillStyle = '#8d6223';
     ctx.fillRect(-2, -3.5, 22, 7);
     ctx.fillStyle = '#f2cf7e';
-    ctx.fillRect(16, -2, 6, 4);
+    ctx.fillRect(16, -2.5, 6, 5);
 
     ctx.restore();
   }
