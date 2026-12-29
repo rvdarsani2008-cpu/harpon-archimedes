@@ -18,6 +18,8 @@
   const hudWinch = document.getElementById('hud-winch');
   const hudScore = document.getElementById('hud-score');
   const pumpStateEl = document.getElementById('pump-state');
+  const spotlightStateEl = document.getElementById('spotlight-state');
+  const btnSpotlight = document.getElementById('btn-spotlight');
   const btnPump = document.getElementById('btn-pump');
   const btnSound = document.getElementById('btn-sound');
   const btnReset = document.getElementById('btn-reset');
@@ -45,7 +47,15 @@
     shake: 0,
     cableTension: 0,
     snapCooldown: 0,
+    spotlightEnabled: true,
+    spotlightAngle: 0,
   };
+
+  // Offscreen lighting canvas for the rotating spotlight cone
+  const lightCanvas = document.createElement('canvas');
+  lightCanvas.width = WORLD_W;
+  lightCanvas.height = WORLD_H;
+  const lightCtx = lightCanvas.getContext('2d');
 
   // Input
   const keys = new Set();
@@ -444,6 +454,9 @@
       dw.phase += dt * 0.9;
       if (dw.x > WORLD_W + 220) dw.x = -220;
     }
+
+    // Rotating spotlight sweeps gently across the cloud dock
+    state.spotlightAngle = Math.PI * 0.5 + Math.sin(state.time * 0.55) * 0.72;
 
     // Mechanical water stations spin waterwheels & pulse gauges
     const wheelMul = state.pumpBoost ? 2.4 : 1.0;
@@ -1666,6 +1679,60 @@
     // Foreground cloud sea layer
     clouds.filter((c) => c.layer === 2).forEach(drawCloud);
 
+    // Rotating spotlight cone overlay (objects outside become darker)
+    if (state.spotlightEnabled) {
+      const originX = WORLD_W * 0.5;
+      const originY = 26;
+      const coneLen = 860;
+      const halfSpread = 0.27;
+      const ang = state.spotlightAngle;
+
+      lightCtx.clearRect(0, 0, WORLD_W, WORLD_H);
+      lightCtx.globalCompositeOperation = 'source-over';
+      lightCtx.fillStyle = 'rgba(6, 16, 30, 0.74)';
+      lightCtx.fillRect(0, 0, WORLD_W, WORLD_H);
+
+      // Punch out the rotating spotlight cone
+      lightCtx.globalCompositeOperation = 'destination-out';
+      const coneGrad = lightCtx.createRadialGradient(originX, originY, 16, originX, originY, coneLen);
+      coneGrad.addColorStop(0, 'rgba(255, 255, 255, 1)');
+      coneGrad.addColorStop(0.75, 'rgba(255, 255, 255, 0.95)');
+      coneGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      lightCtx.fillStyle = coneGrad;
+      lightCtx.beginPath();
+      lightCtx.moveTo(originX, originY);
+      lightCtx.arc(originX, originY, coneLen, ang - halfSpread, ang + halfSpread);
+      lightCtx.closePath();
+      lightCtx.fill();
+
+      // Soft personal lantern halo around the mechanical operator
+      const px = player.x + player.w * 0.5;
+      const py = player.y + player.h * 0.45;
+      const haloGrad = lightCtx.createRadialGradient(px, py, 10, px, py, 95);
+      haloGrad.addColorStop(0, 'rgba(255, 255, 255, 0.95)');
+      haloGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      lightCtx.fillStyle = haloGrad;
+      lightCtx.beginPath();
+      lightCtx.arc(px, py, 95, 0, Math.PI * 2);
+      lightCtx.fill();
+
+      lightCtx.globalCompositeOperation = 'source-over';
+      ctx.drawImage(lightCanvas, 0, 0);
+
+      // Warm visible spotlight beam tint
+      ctx.save();
+      const beamGrad = ctx.createRadialGradient(originX, originY, 12, originX, originY, coneLen * 0.85);
+      beamGrad.addColorStop(0, 'rgba(255, 240, 175, 0.28)');
+      beamGrad.addColorStop(1, 'rgba(255, 240, 175, 0)');
+      ctx.fillStyle = beamGrad;
+      ctx.beginPath();
+      ctx.moveTo(originX, originY);
+      ctx.arc(originX, originY, coneLen * 0.85, ang - halfSpread, ang + halfSpread);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
     ctx.restore();
   }
 
@@ -1728,6 +1795,12 @@
     state.started = true;
     titleOverlay.classList.add('hidden');
     playTone(330, 0.22, 'sine', 0.09, 550);
+  });
+
+  btnSpotlight.addEventListener('click', () => {
+    state.spotlightEnabled = !state.spotlightEnabled;
+    if (spotlightStateEl) spotlightStateEl.textContent = state.spotlightEnabled ? 'ON' : 'OFF';
+    playTone(state.spotlightEnabled ? 420 : 220, 0.1, 'triangle', 0.06);
   });
 
   btnPump.addEventListener('click', togglePumpBoost);
