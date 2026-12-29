@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Harpoon Archimedes — Sky-Whale Cloud Dock</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="game-shell">
+    <canvas id="game-canvas" aria-label="Harpoon Archimedes Game Canvas"></canvas>
+
+    <!-- Top Player Interface (HUD) -->
+    <header class="hud-top" aria-label="Game Status">
+      <div class="hud-brand">
+        <span class="brand-emblem" aria-hidden="true">⚓</span>
+        <div>
+          <h1 class="brand-title">HARPOON ARCHIMEDES</h1>
+          <p class="brand-sub">Sky-Whale Cloud Dock · Phase I</p>
+        </div>
+      </div>
+
+      <div class="hud-stats">
+        <div class="stat-pill" title="Upper Cistern Fill Level">
+          <span class="stat-label">CISTERNS</span>
+          <div class="meter-track">
+            <div class="meter-fill" id="hud-cistern-fill" style="width: 32%"></div>
+          </div>
+          <span class="stat-value" id="hud-cistern-pct">32%</span>
+        </div>
+
+        <div class="stat-pill" title="Water Parcels Delivered">
+          <span class="stat-label">PARCELS</span>
+          <span class="stat-value accent-aqua" id="hud-parcels">0 / 12</span>
+        </div>
+
+        <div class="stat-pill" title="Harpoon Pressure">
+          <span class="stat-label">WINCH</span>
+          <span class="stat-value accent-brass" id="hud-winch">READY</span>
+        </div>
+
+        <div class="stat-pill" title="Score">
+          <span class="stat-label">SCORE</span>
+          <span class="stat-value" id="hud-score">0000</span>
+        </div>
+      </div>
+
+      <div class="hud-actions">
+        <button id="btn-pump" class="brass-btn" type="button" title="Toggle Screw-Pump Boost">
+          Pump: <span id="pump-state">AUTO</span>
+        </button>
+        <button id="btn-sound" class="brass-btn" type="button" aria-label="Toggle Sound">
+          🔊
+        </button>
+        <button id="btn-reset" class="brass-btn" type="button" title="Reset Dock">
+          ↺
+        </button>
+      </div>
+    </header>
+
+    <!-- Bottom Controls Strip -->
+    <footer class="hud-bottom" aria-label="Controls">
+      <div class="control-chip"><kbd>A</kbd><kbd>D</kbd> / <kbd>←</kbd><kbd>→</kbd> Move</div>
+      <div class="control-chip"><kbd>W</kbd> / <kbd>Space</kbd> Jump</div>
+      <div class="control-chip"><kbd>Mouse</kbd> Aim</div>
+      <div class="control-chip"><kbd>Click</kbd> Fire Harpoon &amp; Reel Water Parcels</div>
+      <div class="control-chip"><kbd>E</kbd> Boost Screw-Pumps</div>
+    </footer>
+
+    <!-- Welcome / Title Overlay -->
+    <div id="title-overlay" class="overlay">
+      <div class="overlay-card">
+        <div class="overlay-crest">⚓</div>
+        <h2>HARPOON ARCHIMEDES</h2>
+        <p class="overlay-tagline">Sky-Whale Cloud Dock</p>
+        <p class="overlay-desc">
+          Moored high above the cloud sea, the sky-whale dock gathers drifting
+          <strong>water parcels</strong>. Fire your brass <strong>harpoon</strong> to
+          snag parcels, haul them on the <strong>winch cables</strong> to the
+          <strong>Archimedes screw-pumps</strong>, and fill the <strong>upper cisterns</strong>.
+        </p>
+        <button id="btn-start" class="start-btn" type="button">
+          LAUNCH DOCK
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script src="game.js"></script>
+</body>
+</html>

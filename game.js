@@ -1,0 +1,1125 @@
+/* ============================================================================
+   HARPOON ARCHIMEDES — Phase 1: Sky-Whale Cloud Dock Foundation
+   2D HTML5 Canvas Game Engine
+   ============================================================================ */
+
+(() => {
+  'use strict';
+
+  const canvas = document.getElementById('game-canvas');
+  const ctx = canvas.getContext('2d');
+
+  // HUD Elements
+  const hudCisternFill = document.getElementById('hud-cistern-fill');
+  const hudCisternPct = document.getElementById('hud-cistern-pct');
+  const hudParcels = document.getElementById('hud-parcels');
+  const hudWinch = document.getElementById('hud-winch');
+  const hudScore = document.getElementById('hud-score');
+  const pumpStateEl = document.getElementById('pump-state');
+  const btnPump = document.getElementById('btn-pump');
+  const btnSound = document.getElementById('btn-sound');
+  const btnReset = document.getElementById('btn-reset');
+  const btnStart = document.getElementById('btn-start');
+  const titleOverlay = document.getElementById('title-overlay');
+
+  // Logical World Coordinates (scaled responsively to fill viewport)
+  const WORLD_W = 1280;
+  const WORLD_H = 720;
+
+  let viewScale = 1;
+  let offsetX = 0;
+  let offsetY = 0;
+
+  // Game State
+  const state = {
+    started: false,
+    time: 0,
+    score: 0,
+    parcelsDelivered: 0,
+    parcelGoal: 12,
+    pumpBoost: false,
+    pumpBoostTimer: 0,
+    soundEnabled: true,
+    shake: 0,
+  };
+
+  // Input
+  const keys = new Set();
+  const mouse = { x: WORLD_W * 0.5, y: WORLD_H * 0.4, down: false };
+
+  // Audio (lightweight Web Audio SFX)
+  let audioCtx = null;
+  function playTone(freq, duration = 0.12, type = 'triangle', gainVal = 0.08, endFreq = null) {
+    if (!state.soundEnabled) return;
+    try {
+      if (!audioCtx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        audioCtx = new AC();
+      }
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+      if (endFreq !== null) {
+        osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), audioCtx.currentTime + duration);
+      }
+      gain.gain.setValueAtTime(gainVal, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start();
+      osc.stop(audioCtx.currentTime + duration);
+    } catch (_) {
+      // Ignore audio errors when autoplay blocked
+    }
+  }
+
+  // World Entities
+  let clouds = [];
+  let floatingPlatforms = [];
+  let screwPumps = [];
+  let cisterns = [];
+  let winchCables = [];
+  let waterParcels = [];
+  let particles = [];
+  let floatingTexts = [];
+  let skyWhale = null;
+
+  // Player (Brass-helmeted Harpooner)
+  const player = {
+    x: 420,
+    y: 430,
+    w: 28,
+    h: 44,
+    vx: 0,
+    vy: 0,
+    onGround: false,
+    facing: 1,
+    aimAngle: -0.35,
+    walkPhase: 0,
+  };
+
+  // Harpoon & Winch Tether
+  const harpoon = {
+    state: 'ready', // 'ready' | 'flying' | 'attached' | 'retracting'
+    x: 0,
+    y: 0,
+    vx: 0,
+    vy: 0,
+    maxRange: 440,
+    attachedParcel: null,
+    ropePoints: [],
+  };
+
+  function buildWorld() {
+    state.score = 0;
+    state.parcelsDelivered = 0;
+    state.pumpBoost = false;
+    state.pumpBoostTimer = 0;
+    state.shake = 0;
+
+    // Drifting Clouds (3 parallax layers)
+    clouds = [];
+    for (let i = 0; i < 18; i++) {
+      const layer = i < 6 ? 0 : i < 12 ? 1 : 2;
+      clouds.push({
+        x: Math.random() * (WORLD_W + 300) - 150,
+        y: layer === 0 ? 80 + Math.random() * 200 : layer === 1 ? 260 + Math.random() * 220 : 540 + Math.random() * 160,
+        scale: layer === 0 ? 0.6 + Math.random() * 0.45 : layer === 1 ? 0.85 + Math.random() * 0.5 : 1.1 + Math.random() * 0.7,
+        speed: (layer + 1) * (6 + Math.random() * 6),
+        layer,
+        alpha: layer === 0 ? 0.45 : layer === 1 ? 0.62 : 0.82,
+      });
+    }
+
+    // Gentle Sky-Whale moored beneath the Cloud Dock
+    skyWhale = {
+      x: 640,
+      y: 590,
+      baseY: 590,
+      length: 560,
+      phase: 0,
+    };
+
+    // Floating Platforms (timber & riveted brass decks)
+    floatingPlatforms = [
+      { id: 'main', x: 300, y: 472, w: 360, h: 30, bobAmp: 3, bobFreq: 0.9, phase: 0, lanterns: true },
+      { id: 'left_dock', x: 70, y: 410, w: 190, h: 24, bobAmp: 5, bobFreq: 1.1, phase: 1.2, lanterns: true },
+      { id: 'right_dock', x: 740, y: 448, w: 220, h: 26, bobAmp: 4, bobFreq: 0.85, phase: 2.4, lanterns: true },
+      { id: 'mid_bridge', x: 470, y: 345, w: 190, h: 20, bobAmp: 2.5, bobFreq: 1.25, phase: 0.7, lanterns: false },
+      { id: 'upper_left', x: 110, y: 245, w: 210, h: 24, bobAmp: 2, bobFreq: 0.75, phase: 3.1, lanterns: true },
+      { id: 'upper_right', x: 930, y: 252, w: 260, h: 26, bobAmp: 2.2, bobFreq: 0.8, phase: 1.8, lanterns: true },
+    ];
+
+    // Upper Cisterns (ornate elevated glass & copper water reservoirs)
+    cisterns = [
+      { id: 'west', x: 165, y: 120, w: 100, h: 125, fill: 0.36, targetFill: 0.36, wavePhase: 0 },
+      { id: 'east', x: 995, y: 116, w: 130, h: 136, fill: 0.28, targetFill: 0.28, wavePhase: 1.5 },
+    ];
+
+    // Archimedes Screw-Pumps lifting water from lower catch-basins to upper cisterns
+    screwPumps = [
+      {
+        id: 'pump_west',
+        x1: 235, y1: 412, // bottom intake
+        x2: 205, y2: 225, // top outlet into west cistern
+        radius: 22,
+        angle: 0,
+        speed: 4.5,
+        cisternIdx: 0,
+        bubbles: Array.from({ length: 8 }, (_, i) => i / 8),
+      },
+      {
+        id: 'pump_east',
+        x1: 890, y1: 450,
+        x2: 1020, y2: 228,
+        radius: 25,
+        angle: 1.2,
+        speed: 4.5,
+        cisternIdx: 1,
+        bubbles: Array.from({ length: 10 }, (_, i) => i / 10),
+      },
+    ];
+
+    // Overhead Winch Cables & Brass Pulleys
+    winchCables = [
+      { x1: 215, y1: 120, x2: 565, y2: 160, sag: 34, hasHook: true, hookT: 0.35, hookDir: 1 },
+      { x1: 565, y1: 160, x2: 1040, y2: 116, sag: 42, hasHook: true, hookT: 0.62, hookDir: -1 },
+      { x1: 170, y1: 410, x2: 330, y2: 472, sag: 22, hasHook: false },
+      { x1: 640, y1: 472, x2: 780, y2: 448, sag: 26, hasHook: false },
+    ];
+
+    // Reset player & harpoon
+    player.x = 460;
+    player.y = 420;
+    player.vx = 0;
+    player.vy = 0;
+    player.onGround = false;
+    harpoon.state = 'ready';
+    harpoon.attachedParcel = null;
+
+    // Spawn buoyant Water Parcels drifting around the cloud dock
+    waterParcels = [];
+    for (let i = 0; i < 6; i++) {
+      spawnWaterParcel(i * 210 + 110);
+    }
+
+    particles = [];
+    floatingTexts = [];
+    updateHUD();
+  }
+
+  function spawnWaterParcel(customX = null) {
+    const x = customX !== null ? customX : 120 + Math.random() * (WORLD_W - 240);
+    const y = 300 + Math.random() * 260;
+    waterParcels.push({
+      x,
+      y,
+      baseY: y,
+      r: 16 + Math.random() * 5,
+      vx: (Math.random() < 0.5 ? -1 : 1) * (10 + Math.random() * 14),
+      vy: 0,
+      phase: Math.random() * Math.PI * 2,
+      snagged: false,
+      value: 100,
+    });
+  }
+
+  function addParticles(x, y, count, color, speed = 80, life = 0.6) {
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const s = (0.3 + Math.random() * 0.85) * speed;
+      particles.push({
+        x,
+        y,
+        vx: Math.cos(a) * s,
+        vy: Math.sin(a) * s - 25,
+        life,
+        maxLife: life,
+        size: 2 + Math.random() * 4,
+        color,
+      });
+    }
+  }
+
+  function addFloatingText(x, y, text, color = '#f2cf7e') {
+    floatingTexts.push({ x, y, text, color, life: 1.0, maxLife: 1.0 });
+  }
+
+  // Responsive DPR Canvas Resize
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    canvas.width = Math.floor(w * dpr);
+    canvas.height = Math.floor(h * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    viewScale = Math.max(w / WORLD_W, h / WORLD_H);
+    // Keep whole dock comfortably visible on wide & narrow screens
+    const fitScale = Math.min(w / WORLD_W, h / WORLD_H);
+    viewScale = fitScale * 1.0;
+    offsetX = (w - WORLD_W * viewScale) * 0.5;
+    offsetY = (h - WORLD_H * viewScale) * 0.5;
+  }
+
+  function screenToWorld(sx, sy) {
+    return {
+      x: (sx - offsetX) / viewScale,
+      y: (sy - offsetY) / viewScale,
+    };
+  }
+
+  function fireHarpoon() {
+    if (!state.started) return;
+    if (harpoon.state !== 'ready') return;
+    const originX = player.x + player.w * 0.5;
+    const originY = player.y + 18;
+    const speed = 780;
+    harpoon.state = 'flying';
+    harpoon.x = originX;
+    harpoon.y = originY;
+    harpoon.vx = Math.cos(player.aimAngle) * speed;
+    harpoon.vy = Math.sin(player.aimAngle) * speed;
+    harpoon.attachedParcel = null;
+    state.shake = 2.5;
+    playTone(320, 0.14, 'sawtooth', 0.06, 140);
+    addParticles(originX, originY, 6, '#f2cf7e', 90, 0.35);
+    updateHUD();
+  }
+
+  function togglePumpBoost() {
+    state.pumpBoost = !state.pumpBoost;
+    if (state.pumpBoost) {
+      state.pumpBoostTimer = 6.0;
+      playTone(220, 0.2, 'triangle', 0.08, 440);
+    } else {
+      state.pumpBoostTimer = 0;
+    }
+    pumpStateEl.textContent = state.pumpBoost ? 'BOOST' : 'AUTO';
+  }
+
+  function deliverParcel(parcel) {
+    // Choose the lower-filled cistern to reward the player visibly
+    const targetIdx = cisterns[0].fill <= cisterns[1].fill ? 0 : 1;
+    const cistern = cisterns[targetIdx];
+    cistern.targetFill = Math.min(1, cistern.targetFill + 0.085);
+
+    state.parcelsDelivered += 1;
+    state.score += parcel.value;
+    state.shake = 4;
+
+    addParticles(parcel.x, parcel.y, 16, '#55d6e6', 140, 0.7);
+    addFloatingText(parcel.x, parcel.y - 18, `+${parcel.value} WATER`, '#55d6e6');
+    playTone(440, 0.18, 'sine', 0.09, 680);
+
+    // Replace parcel after delivery
+    const idx = waterParcels.indexOf(parcel);
+    if (idx !== -1) waterParcels.splice(idx, 1);
+    spawnWaterParcel();
+    updateHUD();
+  }
+
+  function updateHUD() {
+    const avgFill = Math.round(((cisterns[0].fill + cisterns[1].fill) * 0.5) * 100);
+    hudCisternFill.style.width = `${avgFill}%`;
+    hudCisternPct.textContent = `${avgFill}%`;
+    hudParcels.textContent = `${state.parcelsDelivered} / ${state.parcelGoal}`;
+    hudScore.textContent = String(state.score).padStart(4, '0');
+    hudWinch.textContent =
+      harpoon.state === 'ready'
+        ? 'READY'
+        : harpoon.state === 'flying'
+        ? 'FIRING'
+        : harpoon.state === 'attached'
+        ? 'REELING'
+        : 'REWIND';
+  }
+
+  // Update Simulation
+  function update(dt) {
+    state.time += dt;
+    if (state.shake > 0) state.shake = Math.max(0, state.shake - dt * 18);
+
+    // Clouds drift
+    for (const c of clouds) {
+      c.x += c.speed * dt;
+      if (c.x > WORLD_W + 240) c.x = -240;
+    }
+
+    // Sky-whale gentle swim
+    skyWhale.phase += dt * 0.45;
+    skyWhale.y = skyWhale.baseY + Math.sin(skyWhale.phase) * 12;
+
+    // Platform bobbing
+    for (const p of floatingPlatforms) {
+      p.renderY = p.y + Math.sin(state.time * p.bobFreq + p.phase) * p.bobAmp;
+    }
+
+    // Pump boost timer
+    if (state.pumpBoost) {
+      state.pumpBoostTimer -= dt;
+      if (state.pumpBoostTimer <= 0) {
+        state.pumpBoost = false;
+        pumpStateEl.textContent = 'AUTO';
+      }
+    }
+
+    // Archimedes Screw-Pumps rotation & water lift bubbles
+    const pumpMul = state.pumpBoost ? 2.6 : 1.0;
+    for (const pump of screwPumps) {
+      pump.angle += pump.speed * pumpMul * dt;
+      for (let i = 0; i < pump.bubbles.length; i++) {
+        pump.bubbles[i] += dt * 0.38 * pumpMul;
+        if (pump.bubbles[i] >= 1) {
+          pump.bubbles[i] -= 1;
+          // Tiny splash at top outlet
+          if (Math.random() < 0.65) {
+            addParticles(pump.x2, pump.y2, 1, '#55d6e6', 35, 0.35);
+          }
+        }
+      }
+    }
+
+    // Cistern smooth fill & wave
+    for (const c of cisterns) {
+      c.fill += (c.targetFill - c.fill) * Math.min(1, dt * 3);
+      c.wavePhase += dt * (state.pumpBoost ? 4.2 : 2.2);
+    }
+
+    // Winch cable swaying hooks
+    for (const wc of winchCables) {
+      if (wc.hasHook) {
+        wc.hookT += dt * 0.09 * wc.hookDir;
+        if (wc.hookT > 0.82) { wc.hookT = 0.82; wc.hookDir = -1; }
+        if (wc.hookT < 0.18) { wc.hookT = 0.18; wc.hookDir = 1; }
+      }
+    }
+
+    // Water parcels drift
+    for (const wp of waterParcels) {
+      if (wp.snagged) continue;
+      wp.phase += dt * 1.8;
+      wp.x += wp.vx * dt;
+      wp.y = wp.baseY + Math.sin(wp.phase) * 14;
+      if (wp.x < 70) { wp.x = 70; wp.vx = Math.abs(wp.vx); }
+      if (wp.x > WORLD_W - 70) { wp.x = WORLD_W - 70; wp.vx = -Math.abs(wp.vx); }
+    }
+
+    // Player physics & controls (active once started)
+    if (state.started) {
+      const moveLeft = keys.has('KeyA') || keys.has('ArrowLeft');
+      const moveRight = keys.has('KeyD') || keys.has('ArrowRight');
+      const speed = 260;
+
+      if (moveLeft && !moveRight) {
+        player.vx = -speed;
+        player.facing = -1;
+        player.walkPhase += dt * 10;
+      } else if (moveRight && !moveLeft) {
+        player.vx = speed;
+        player.facing = 1;
+        player.walkPhase += dt * 10;
+      } else {
+        player.vx *= Math.pow(0.001, dt);
+        player.walkPhase = 0;
+      }
+
+      player.vy += 980 * dt; // Gravity
+      const prevBottom = player.y + player.h;
+      player.x += player.vx * dt;
+      player.y += player.vy * dt;
+
+      // Clamp horizontal world bounds
+      if (player.x < 24) player.x = 24;
+      if (player.x > WORLD_W - player.w - 24) player.x = WORLD_W - player.w - 24;
+
+      // Platform landing collisions (one-way from above)
+      player.onGround = false;
+      for (const p of floatingPlatforms) {
+        const py = p.renderY;
+        const withinX = player.x + player.w > p.x + 4 && player.x < p.x + p.w - 4;
+        if (withinX && player.vy >= 0 && prevBottom <= py + 10 && player.y + player.h >= py) {
+          player.y = py - player.h;
+          player.vy = 0;
+          player.onGround = true;
+          break;
+        }
+      }
+
+      // Respawn softly on main dock if player falls into the cloud sea
+      if (player.y > WORLD_H + 80) {
+        player.x = 460;
+        player.y = 380;
+        player.vy = -120;
+        addParticles(player.x + 14, player.y + 20, 12, '#ffffff', 90, 0.5);
+      }
+
+      // Aim angle toward mouse
+      const originX = player.x + player.w * 0.5;
+      const originY = player.y + 18;
+      player.aimAngle = Math.atan2(mouse.y - originY, mouse.x - originX);
+
+      // Harpoon state machine
+      if (harpoon.state === 'flying') {
+        harpoon.x += harpoon.vx * dt;
+        harpoon.y += harpoon.vy * dt;
+
+        // Check collision with water parcels
+        for (const wp of waterParcels) {
+          const dx = wp.x - harpoon.x;
+          const dy = wp.y - harpoon.y;
+          if (Math.hypot(dx, dy) < wp.r + 14) {
+            wp.snagged = true;
+            harpoon.attachedParcel = wp;
+            harpoon.state = 'attached';
+            playTone(580, 0.1, 'triangle', 0.08, 420);
+            addParticles(wp.x, wp.y, 10, '#55d6e6', 90, 0.45);
+            updateHUD();
+            break;
+          }
+        }
+
+        const dist = Math.hypot(harpoon.x - originX, harpoon.y - originY);
+        if (
+          harpoon.state === 'flying' &&
+          (dist > harpoon.maxRange || harpoon.x < 0 || harpoon.x > WORLD_W || harpoon.y < 0 || harpoon.y > WORLD_H)
+        ) {
+          harpoon.state = 'retracting';
+          updateHUD();
+        }
+      } else if (harpoon.state === 'attached' || harpoon.state === 'retracting') {
+        const dx = originX - harpoon.x;
+        const dy = originY - harpoon.y;
+        const dist = Math.hypot(dx, dy);
+        const reelSpeed = harpoon.state === 'attached' ? 420 : 680;
+        if (dist < 28) {
+          if (harpoon.attachedParcel) {
+            deliverParcel(harpoon.attachedParcel);
+            harpoon.attachedParcel = null;
+          }
+          harpoon.state = 'ready';
+          updateHUD();
+        } else {
+          harpoon.x += (dx / dist) * reelSpeed * dt;
+          harpoon.y += (dy / dist) * reelSpeed * dt;
+          if (harpoon.attachedParcel) {
+            harpoon.attachedParcel.x = harpoon.x;
+            harpoon.attachedParcel.y = harpoon.y;
+          }
+        }
+      }
+    }
+
+    // Particles
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const pt = particles[i];
+      pt.x += pt.vx * dt;
+      pt.y += pt.vy * dt;
+      pt.vy += 120 * dt;
+      pt.life -= dt;
+      if (pt.life <= 0) particles.splice(i, 1);
+    }
+
+    // Floating score texts
+    for (let i = floatingTexts.length - 1; i >= 0; i--) {
+      const ft = floatingTexts[i];
+      ft.y -= 34 * dt;
+      ft.life -= dt;
+      if (ft.life <= 0) floatingTexts.splice(i, 1);
+    }
+  }
+
+  // Rendering Helpers
+  function drawSky() {
+    const grad = ctx.createLinearGradient(0, 0, 0, WORLD_H);
+    grad.addColorStop(0, '#0f2d47');
+    grad.addColorStop(0.38, '#28648a');
+    grad.addColorStop(0.72, '#78b4c9');
+    grad.addColorStop(1, '#f0d8a8');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, WORLD_W, WORLD_H);
+
+    // Sun halo
+    const sunX = 1040;
+    const sunY = 148;
+    const halo = ctx.createRadialGradient(sunX, sunY, 12, sunX, sunY, 210);
+    halo.addColorStop(0, 'rgba(255, 245, 210, 0.92)');
+    halo.addColorStop(0.25, 'rgba(255, 224, 150, 0.45)');
+    halo.addColorStop(1, 'rgba(255, 210, 120, 0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(sunX, sunY, 210, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  function drawCloud(c) {
+    ctx.save();
+    ctx.translate(c.x, c.y);
+    ctx.scale(c.scale, c.scale);
+    ctx.fillStyle = c.layer === 2 ? `rgba(255, 248, 232, ${c.alpha})` : `rgba(232, 243, 248, ${c.alpha})`;
+    ctx.beginPath();
+    ctx.arc(0, 0, 38, 0, Math.PI * 2);
+    ctx.arc(36, -12, 32, 0, Math.PI * 2);
+    ctx.arc(74, 0, 34, 0, Math.PI * 2);
+    ctx.arc(-36, 4, 28, 0, Math.PI * 2);
+    ctx.arc(18, 12, 30, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawSkyWhale() {
+    const w = skyWhale;
+    ctx.save();
+    ctx.translate(w.x, w.y);
+
+    // Brass mooring tether connecting whale to main dock
+    ctx.strokeStyle = 'rgba(212, 161, 76, 0.55)';
+    ctx.lineWidth = 2.5;
+    ctx.setLineDash([7, 5]);
+    ctx.beginPath();
+    ctx.moveTo(-140, -52);
+    ctx.lineTo(-165, -110);
+    ctx.moveTo(90, -45);
+    ctx.lineTo(130, -115);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Whale body silhouette
+    const bodyGrad = ctx.createLinearGradient(0, -70, 0, 80);
+    bodyGrad.addColorStop(0, '#274d68');
+    bodyGrad.addColorStop(0.55, '#1b384e');
+    bodyGrad.addColorStop(1, '#3b6c82');
+
+    ctx.fillStyle = bodyGrad;
+    ctx.beginPath();
+    ctx.moveTo(-260, -8);
+    ctx.bezierCurveTo(-220, -84, -40, -90, 120, -46);
+    ctx.bezierCurveTo(210, -22, 260, -58, 300, -74); // tail sweep up
+    ctx.bezierCurveTo(285, -36, 265, -18, 250, -6);
+    ctx.bezierCurveTo(275, 16, 290, 34, 296, 52); // lower fluke
+    ctx.bezierCurveTo(255, 42, 210, 18, 145, 22);
+    ctx.bezierCurveTo(20, 74, -170, 72, -260, -8);
+    ctx.closePath();
+    ctx.fill();
+
+    // Belly ridges
+    ctx.strokeStyle = 'rgba(130, 198, 214, 0.25)';
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 4; i++) {
+      ctx.beginPath();
+      ctx.moveTo(-190 + i * 28, 26 + i * 4);
+      ctx.quadraticCurveTo(-50, 56 - i * 4, 80, 18);
+      ctx.stroke();
+    }
+
+    // Glowing lantern harness & eye
+    ctx.fillStyle = '#f2cf7e';
+    ctx.beginPath();
+    ctx.arc(-198, -2, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Side flipper (animated gently)
+    const finSwing = Math.sin(w.phase * 1.4) * 6;
+    ctx.fillStyle = '#183247';
+    ctx.beginPath();
+    ctx.moveTo(-60, 12);
+    ctx.quadraticCurveTo(-25, 58 + finSwing, 20, 52 + finSwing);
+    ctx.quadraticCurveTo(-5, 28, -20, 14);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  function drawWinchCables() {
+    for (const wc of winchCables) {
+      const midX = (wc.x1 + wc.x2) * 0.5;
+      const midY = (wc.y1 + wc.y2) * 0.5 + wc.sag;
+
+      // Cable shadow/glow
+      ctx.strokeStyle = '#332413';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(wc.x1, wc.y1);
+      ctx.quadraticCurveTo(midX, midY, wc.x2, wc.y2);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#c89b4b';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(wc.x1, wc.y1);
+      ctx.quadraticCurveTo(midX, midY, wc.x2, wc.y2);
+      ctx.stroke();
+
+      // Pulley wheels at endpoints
+      for (const [px, py] of [[wc.x1, wc.y1], [wc.x2, wc.y2]]) {
+        ctx.fillStyle = '#7a541d';
+        ctx.beginPath();
+        ctx.arc(px, py, 7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#f2cf7e';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
+
+      // Moving winch hook
+      if (wc.hasHook) {
+        const t = wc.hookT;
+        const hx = (1 - t) * (1 - t) * wc.x1 + 2 * (1 - t) * t * midX + t * t * wc.x2;
+        const hy = (1 - t) * (1 - t) * wc.y1 + 2 * (1 - t) * t * midY + t * t * wc.y2;
+
+        ctx.fillStyle = '#d4a14c';
+        ctx.fillRect(hx - 4, hy - 4, 8, 12);
+        ctx.strokeStyle = '#f2cf7e';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(hx, hy + 8);
+        ctx.lineTo(hx, hy + 28);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(hx, hy + 32, 5, 0, Math.PI);
+        ctx.stroke();
+      }
+    }
+  }
+
+  function drawScrewPump(pump) {
+    const dx = pump.x2 - pump.x1;
+    const dy = pump.y2 - pump.y1;
+    const len = Math.hypot(dx, dy);
+    const angle = Math.atan2(dy, dx);
+
+    ctx.save();
+    ctx.translate(pump.x1, pump.y1);
+    ctx.rotate(angle);
+
+    // Glass cylinder casing
+    ctx.fillStyle = 'rgba(26, 62, 86, 0.55)';
+    ctx.strokeStyle = '#d4a14c';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(0, -pump.radius, len, pump.radius * 2, 10);
+    ctx.fill();
+    ctx.stroke();
+
+    // Central brass shaft
+    ctx.fillStyle = '#b98635';
+    ctx.fillRect(0, -4, len, 8);
+
+    // Animated Archimedes helical blades
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(4, -pump.radius + 3, len - 8, pump.radius * 2 - 6);
+    ctx.clip();
+
+    const step = 22;
+    const phaseOffset = (pump.angle * 6) % step;
+    ctx.strokeStyle = state.pumpBoost ? '#9ef0ff' : '#f2cf7e';
+    ctx.lineWidth = 4;
+    for (let x = -step; x < len + step; x += step) {
+      const bx = x + phaseOffset;
+      ctx.beginPath();
+      ctx.moveTo(bx, -pump.radius + 4);
+      ctx.lineTo(bx + 10, pump.radius - 4);
+      ctx.stroke();
+    }
+
+    // Rising water droplets inside screw
+    ctx.fillStyle = 'rgba(85, 214, 230, 0.85)';
+    for (const b of pump.bubbles) {
+      const bx = b * len;
+      const by = Math.sin(b * Math.PI * 5 - pump.angle) * (pump.radius * 0.45);
+      ctx.beginPath();
+      ctx.arc(bx, by, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // Brass end collars
+    for (const ex of [0, len - 12]) {
+      ctx.fillStyle = '#8d6223';
+      ctx.fillRect(ex, -pump.radius - 3, 12, pump.radius * 2 + 6);
+      ctx.strokeStyle = '#f2cf7e';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(ex, -pump.radius - 3, 12, pump.radius * 2 + 6);
+    }
+
+    ctx.restore();
+  }
+
+  function drawCistern(c) {
+    ctx.save();
+    // Legs / support collar
+    ctx.fillStyle = '#5c3c16';
+    ctx.fillRect(c.x + 8, c.y + c.h - 4, 14, 22);
+    ctx.fillRect(c.x + c.w - 22, c.y + c.h - 4, 14, 22);
+
+    // Outer glass tank
+    ctx.fillStyle = 'rgba(18, 42, 60, 0.62)';
+    ctx.strokeStyle = '#d4a14c';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.roundRect(c.x, c.y, c.w, c.h, 14);
+    ctx.fill();
+
+    // Animated water inside tank
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(c.x + 3, c.y + 3, c.w - 6, c.h - 6, 11);
+    ctx.clip();
+
+    const waterH = c.h * c.fill;
+    const topY = c.y + c.h - waterH;
+    const waterGrad = ctx.createLinearGradient(0, topY, 0, c.y + c.h);
+    waterGrad.addColorStop(0, 'rgba(98, 228, 244, 0.88)');
+    waterGrad.addColorStop(1, 'rgba(22, 116, 152, 0.94)');
+
+    ctx.fillStyle = waterGrad;
+    ctx.beginPath();
+    ctx.moveTo(c.x, c.y + c.h);
+    for (let x = c.x; x <= c.x + c.w; x += 6) {
+      const wave = Math.sin((x - c.x) * 0.09 + c.wavePhase) * 3.5;
+      ctx.lineTo(x, topY + wave);
+    }
+    ctx.lineTo(c.x + c.w, c.y + c.h);
+    ctx.closePath();
+    ctx.fill();
+
+    // Glass reflection glint
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+    ctx.fillRect(c.x + 10, c.y + 8, 12, c.h - 16);
+    ctx.restore();
+
+    // Brass frame stroke & top dome
+    ctx.strokeStyle = '#f2cf7e';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(c.x, c.y, c.w, c.h, 14);
+    ctx.stroke();
+
+    // Horizontal brass bands
+    ctx.strokeStyle = 'rgba(212, 161, 76, 0.75)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(c.x, c.y + c.h * 0.33);
+    ctx.lineTo(c.x + c.w, c.y + c.h * 0.33);
+    ctx.moveTo(c.x, c.y + c.h * 0.66);
+    ctx.lineTo(c.x + c.w, c.y + c.h * 0.66);
+    ctx.stroke();
+
+    // Fill readout on cistern
+    ctx.fillStyle = '#f8f3e6';
+    ctx.font = 'bold 12px Segoe UI, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(`${Math.round(c.fill * 100)}%`, c.x + c.w * 0.5, c.y - 8);
+
+    ctx.restore();
+  }
+
+  function drawPlatform(p) {
+    const py = p.renderY;
+    ctx.save();
+
+    // Underside timber & keel
+    ctx.fillStyle = '#4e351c';
+    ctx.beginPath();
+    ctx.moveTo(p.x + 8, py + p.h);
+    ctx.lineTo(p.x + p.w - 8, py + p.h);
+    ctx.lineTo(p.x + p.w - 28, py + p.h + 18);
+    ctx.lineTo(p.x + 28, py + p.h + 18);
+    ctx.closePath();
+    ctx.fill();
+
+    // Top deck planks
+    const deckGrad = ctx.createLinearGradient(0, py, 0, py + p.h);
+    deckGrad.addColorStop(0, '#9c6e3b');
+    deckGrad.addColorStop(1, '#5a3b1d');
+    ctx.fillStyle = deckGrad;
+    ctx.beginPath();
+    ctx.roundRect(p.x, py, p.w, p.h, 6);
+    ctx.fill();
+
+    // Brass rim trim
+    ctx.strokeStyle = '#d4a14c';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+
+    // Rivets
+    ctx.fillStyle = '#f2cf7e';
+    for (let rx = p.x + 18; rx < p.x + p.w - 14; rx += 32) {
+      ctx.beginPath();
+      ctx.arc(rx, py + p.h * 0.5, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Hanging deck lanterns
+    if (p.lanterns) {
+      for (const lx of [p.x + 22, p.x + p.w - 22]) {
+        const glow = ctx.createRadialGradient(lx, py + p.h + 24, 2, lx, py + p.h + 24, 22);
+        glow.addColorStop(0, 'rgba(255, 225, 130, 0.75)');
+        glow.addColorStop(1, 'rgba(255, 200, 90, 0)');
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(lx, py + p.h + 24, 22, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#ffe299';
+        ctx.beginPath();
+        ctx.arc(lx, py + p.h + 24, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    ctx.restore();
+  }
+
+  function drawWaterParcel(wp) {
+    ctx.save();
+    ctx.translate(wp.x, wp.y);
+
+    // Outer buoyant glow
+    const glow = ctx.createRadialGradient(0, 0, 4, 0, 0, wp.r * 1.9);
+    glow.addColorStop(0, 'rgba(85, 214, 230, 0.55)');
+    glow.addColorStop(1, 'rgba(85, 214, 230, 0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(0, 0, wp.r * 1.9, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Water bubble body
+    const bubble = ctx.createRadialGradient(-wp.r * 0.3, -wp.r * 0.3, 2, 0, 0, wp.r);
+    bubble.addColorStop(0, '#c8f8ff');
+    bubble.addColorStop(0.55, '#46c6dc');
+    bubble.addColorStop(1, '#1a7a9e');
+    ctx.fillStyle = bubble;
+    ctx.beginPath();
+    ctx.arc(0, 0, wp.r, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Brass parcel strap
+    ctx.strokeStyle = wp.snagged ? '#f2cf7e' : 'rgba(242, 207, 126, 0.72)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, 0, wp.r, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Highlight
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
+    ctx.beginPath();
+    ctx.ellipse(-wp.r * 0.32, -wp.r * 0.32, wp.r * 0.28, wp.r * 0.16, -0.6, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  function drawPlayerAndHarpoon() {
+    const cx = player.x + player.w * 0.5;
+    const cy = player.y + 18;
+
+    // Harpoon rope & spear
+    if (harpoon.state !== 'ready') {
+      ctx.save();
+      ctx.strokeStyle = '#f2cf7e';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(harpoon.x, harpoon.y);
+      ctx.stroke();
+
+      const ang = Math.atan2(harpoon.y - cy, harpoon.x - cx);
+      ctx.translate(harpoon.x, harpoon.y);
+      ctx.rotate(ang);
+      ctx.fillStyle = '#d4a14c';
+      ctx.beginPath();
+      ctx.moveTo(14, 0);
+      ctx.lineTo(-8, -6);
+      ctx.lineTo(-4, 0);
+      ctx.lineTo(-8, 6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Subtle aim sightline when ready
+    if (state.started && harpoon.state === 'ready') {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(242, 207, 126, 0.35)';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([6, 6]);
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + Math.cos(player.aimAngle) * 140, cy + Math.sin(player.aimAngle) * 140);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+
+    // Player body (aeronaut coat + brass helmet)
+    ctx.save();
+    ctx.translate(cx, player.y + player.h);
+
+    const step = Math.sin(player.walkPhase) * 5;
+    // Boots
+    ctx.fillStyle = '#2d1e12';
+    ctx.fillRect(-9 + step, -10, 7, 10);
+    ctx.fillRect(2 - step, -10, 7, 10);
+
+    // Coat
+    ctx.fillStyle = '#1f445c';
+    ctx.strokeStyle = '#d4a14c';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(-11, -30, 22, 22, 5);
+    ctx.fill();
+    ctx.stroke();
+
+    // Brass Diving/Sky Helmet
+    ctx.fillStyle = '#d4a14c';
+    ctx.beginPath();
+    ctx.arc(0, -37, 10, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#55d6e6';
+    ctx.beginPath();
+    ctx.arc(player.facing * 3, -37, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Harpoon launcher arm
+    ctx.translate(0, -24);
+    ctx.rotate(player.aimAngle);
+    ctx.fillStyle = '#8d6223';
+    ctx.fillRect(-2, -3.5, 22, 7);
+    ctx.fillStyle = '#f2cf7e';
+    ctx.fillRect(16, -2, 6, 4);
+
+    ctx.restore();
+  }
+
+  function render() {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    ctx.clearRect(0, 0, w, h);
+
+    // Fill outer letterbox with sky tones
+    ctx.fillStyle = '#0f2537';
+    ctx.fillRect(0, 0, w, h);
+
+    ctx.save();
+    const sx = (Math.random() - 0.5) * state.shake;
+    const sy = (Math.random() - 0.5) * state.shake;
+    ctx.translate(offsetX + sx, offsetY + sy);
+    ctx.scale(viewScale, viewScale);
+
+    drawSky();
+    clouds.filter((c) => c.layer === 0).forEach(drawCloud);
+    drawSkyWhale();
+    clouds.filter((c) => c.layer === 1).forEach(drawCloud);
+
+    drawWinchCables();
+    screwPumps.forEach(drawScrewPump);
+    cisterns.forEach(drawCistern);
+    floatingPlatforms.forEach(drawPlatform);
+    waterParcels.forEach(drawWaterParcel);
+    drawPlayerAndHarpoon();
+
+    // Particles
+    for (const pt of particles) {
+      ctx.globalAlpha = Math.max(0, pt.life / pt.maxLife);
+      ctx.fillStyle = pt.color;
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, pt.size, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // Floating Texts
+    for (const ft of floatingTexts) {
+      ctx.globalAlpha = Math.max(0, ft.life / ft.maxLife);
+      ctx.fillStyle = ft.color;
+      ctx.font = 'bold 14px Segoe UI, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(ft.text, ft.x, ft.y);
+    }
+    ctx.globalAlpha = 1;
+
+    // Foreground cloud sea layer
+    clouds.filter((c) => c.layer === 2).forEach(drawCloud);
+
+    ctx.restore();
+  }
+
+  // Main Game Loop
+  let lastTime = performance.now();
+  function loop(now) {
+    const dt = Math.min(0.05, (now - lastTime) / 1000);
+    lastTime = now;
+    update(dt);
+    render();
+    requestAnimationFrame(loop);
+  }
+
+  // Event Listeners
+  window.addEventListener('resize', resize);
+
+  window.addEventListener('keydown', (e) => {
+    keys.add(e.code);
+    if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') {
+      if (state.started && player.onGround) {
+        player.vy = -500;
+        player.onGround = false;
+        playTone(180, 0.1, 'triangle', 0.05, 320);
+      }
+      if (e.code === 'Space') e.preventDefault();
+    }
+    if (e.code === 'KeyE' && state.started) {
+      togglePumpBoost();
+    }
+    if (e.code === 'KeyF' && state.started) {
+      fireHarpoon();
+    }
+  });
+
+  window.addEventListener('keyup', (e) => {
+    keys.delete(e.code);
+  });
+
+  canvas.addEventListener('mousemove', (e) => {
+    const pt = screenToWorld(e.clientX, e.clientY);
+    mouse.x = pt.x;
+    mouse.y = pt.y;
+  });
+
+  canvas.addEventListener('mousedown', (e) => {
+    if (e.button === 0) {
+      const pt = screenToWorld(e.clientX, e.clientY);
+      mouse.x = pt.x;
+      mouse.y = pt.y;
+      fireHarpoon();
+    }
+  });
+
+  btnStart.addEventListener('click', () => {
+    state.started = true;
+    titleOverlay.classList.add('hidden');
+    playTone(330, 0.22, 'sine', 0.09, 550);
+  });
+
+  btnPump.addEventListener('click', togglePumpBoost);
+
+  btnSound.addEventListener('click', () => {
+    state.soundEnabled = !state.soundEnabled;
+    btnSound.textContent = state.soundEnabled ? '🔊' : '🔇';
+  });
+
+  btnReset.addEventListener('click', () => {
+    buildWorld();
+    playTone(260, 0.15, 'triangle', 0.07, 180);
+  });
+
+  // Boot
+  resize();
+  buildWorld();
+  requestAnimationFrame(loop);
+})();
