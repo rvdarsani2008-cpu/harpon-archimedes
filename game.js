@@ -194,8 +194,10 @@
         radius: 22,
         angle: 0,
         speed: 4.5,
+        spin: 0.25, // current normalized rotation speed (0..1.8)
+        cranking: false,
         cisternIdx: 0,
-        bubbles: Array.from({ length: 8 }, (_, i) => i / 8),
+        bubbles: Array.from({ length: 10 }, (_, i) => i / 10),
       },
       {
         id: 'pump_east',
@@ -204,8 +206,10 @@
         radius: 25,
         angle: 1.2,
         speed: 4.5,
+        spin: 0.25,
+        cranking: false,
         cisternIdx: 1,
-        bubbles: Array.from({ length: 10 }, (_, i) => i / 10),
+        bubbles: Array.from({ length: 12 }, (_, i) => i / 12),
       },
     ];
 
@@ -425,16 +429,34 @@
     }
 
     // Archimedes Screw-Pumps rotation & water lift bubbles
-    const pumpMul = state.pumpBoost ? 2.6 : 1.0;
+    const holdingCrank = state.started && keys.has('KeyE');
+    const px = player.x + player.w * 0.5;
+    const py = player.y + player.h * 0.5;
+
     for (const pump of screwPumps) {
-      pump.angle += pump.speed * pumpMul * dt;
+      const distToIntake = Math.hypot(px - pump.x1, py - pump.y1);
+      const isPlayerCranking = (holdingCrank && distToIntake < 260) || state.pumpBoost;
+      pump.cranking = isPlayerCranking;
+
+      const targetSpin = isPlayerCranking ? 1.65 : 0.18;
+      pump.spin += (targetSpin - pump.spin) * Math.min(1, dt * 4.5);
+
+      if (isPlayerCranking) {
+        player.interactTimer = 0.2;
+      }
+
+      pump.angle += pump.speed * pump.spin * dt;
       for (let i = 0; i < pump.bubbles.length; i++) {
-        pump.bubbles[i] += dt * 0.38 * pumpMul;
+        pump.bubbles[i] += dt * 0.36 * pump.spin;
         if (pump.bubbles[i] >= 1) {
           pump.bubbles[i] -= 1;
-          // Tiny splash at top outlet
-          if (Math.random() < 0.65) {
-            addParticles(pump.x2, pump.y2, 1, '#55d6e6', 35, 0.35);
+          if (pump.spin > 0.35) {
+            // Pour lifted water into upper cistern
+            cisterns[pump.cisternIdx].targetFill = Math.min(
+              1,
+              cisterns[pump.cisternIdx].targetFill + 0.004 * pump.spin
+            );
+            addParticles(pump.x2, pump.y2, 2, '#55d6e6', 45, 0.4);
           }
         }
       }
@@ -484,7 +506,7 @@
 
       if (wp.onWinch) {
         const sp = screwPumps[wp.winchIdx];
-        wp.winchT += dt * (state.pumpBoost ? 0.95 : 0.48);
+        wp.winchT += dt * Math.max(0.18, sp.spin * 0.55);
         wp.x = sp.x1 + (sp.x2 - sp.x1) * wp.winchT;
         wp.y = sp.y1 + (sp.y2 - sp.y1) * wp.winchT;
         if (wp.winchT >= 1) {
@@ -1113,6 +1135,40 @@
       ctx.strokeRect(ex, -pump.radius - 3, 12, pump.radius * 2 + 6);
     }
 
+    ctx.restore();
+
+    // Hand crank wheel & rotation readout at bottom intake
+    ctx.save();
+    ctx.translate(pump.x1, pump.y1);
+    ctx.rotate(pump.angle * 0.85);
+    ctx.strokeStyle = pump.cranking ? '#9ef0ff' : '#f2cf7e';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(0, 0, 14, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-14, 0);
+    ctx.lineTo(14, 0);
+    ctx.moveTo(0, -14);
+    ctx.lineTo(0, 14);
+    ctx.stroke();
+    ctx.fillStyle = pump.cranking ? '#ffdf6b' : '#d4a14c';
+    ctx.beginPath();
+    ctx.arc(14, 0, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Diegetic RPM badge
+    const rpm = Math.round(pump.spin * 60);
+    ctx.save();
+    ctx.fillStyle = pump.cranking ? 'rgba(20, 82, 108, 0.9)' : 'rgba(18, 36, 52, 0.78)';
+    ctx.beginPath();
+    ctx.roundRect(pump.x1 - 38, pump.y1 + 20, 76, 17, 6);
+    ctx.fill();
+    ctx.fillStyle = pump.cranking ? '#9ef0ff' : '#f2cf7e';
+    ctx.font = 'bold 9.5px Segoe UI, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(pump.cranking ? `↻ ${rpm} RPM` : `HOLD [E]`, pump.x1, pump.y1 + 32);
     ctx.restore();
   }
 
