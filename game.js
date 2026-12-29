@@ -189,14 +189,14 @@
       phase: 0,
     };
 
-    // Floating Platforms (timber & riveted brass decks)
+    // Floating Platforms (timber & riveted brass decks, including beginner-friendly moving platforms)
     floatingPlatforms = [
       { id: 'main', x: 300, y: 472, w: 360, h: 30, bobAmp: 3, bobFreq: 0.9, phase: 0, lanterns: true },
       { id: 'left_dock', x: 70, y: 410, w: 190, h: 24, bobAmp: 5, bobFreq: 1.1, phase: 1.2, lanterns: true },
       { id: 'right_dock', x: 740, y: 448, w: 220, h: 26, bobAmp: 4, bobFreq: 0.85, phase: 2.4, lanterns: true },
-      { id: 'mid_bridge', x: 470, y: 345, w: 190, h: 20, bobAmp: 2.5, bobFreq: 1.25, phase: 0.7, lanterns: false },
+      { id: 'mid_bridge', x: 470, baseX: 470, moveAmp: 85, moveFreq: 0.55, y: 345, w: 170, h: 20, bobAmp: 2.5, bobFreq: 1.25, phase: 0.7, lanterns: false },
       { id: 'upper_left', x: 110, y: 245, w: 210, h: 24, bobAmp: 2, bobFreq: 0.75, phase: 3.1, lanterns: true },
-      { id: 'upper_right', x: 930, y: 252, w: 260, h: 26, bobAmp: 2.2, bobFreq: 0.8, phase: 1.8, lanterns: true },
+      { id: 'upper_right', x: 930, baseX: 930, moveAmp: 36, moveFreq: 0.45, y: 252, w: 240, h: 26, bobAmp: 2.2, bobFreq: 0.8, phase: 1.8, lanterns: true },
     ];
 
     // Upper Cisterns (ornate elevated glass & copper water reservoirs)
@@ -494,9 +494,16 @@
     skyWhale.phase += dt * 0.45;
     skyWhale.y = skyWhale.baseY + Math.sin(skyWhale.phase) * 12;
 
-    // Platform bobbing
+    // Platform bobbing & horizontal moving-platform obstacles
     for (const p of floatingPlatforms) {
       p.renderY = p.y + Math.sin(state.time * p.bobFreq + p.phase) * p.bobAmp;
+      if (p.moveAmp) {
+        const prevX = p.x;
+        p.x = p.baseX + Math.sin(state.time * p.moveFreq + p.phase) * p.moveAmp;
+        p.dx = p.x - prevX;
+      } else {
+        p.dx = 0;
+      }
     }
 
     // Pump boost timer
@@ -561,14 +568,14 @@
       const haulingLoad = harpoon.state === 'attached' || waterParcels.some((wp) => wp.onWinch);
       const excessPull = winding || state.pumpBoost;
       if (excessPull && haulingLoad) {
-        state.cableTension = Math.min(1, state.cableTension + dt * (state.pumpBoost ? 0.58 : 0.44));
+        state.cableTension = Math.min(1, state.cableTension + dt * (state.pumpBoost ? 0.48 : 0.34));
         if (state.cableTension >= 1) {
           snapCable();
         }
       } else if (excessPull) {
-        state.cableTension = Math.min(0.72, state.cableTension + dt * 0.22);
+        state.cableTension = Math.min(0.62, state.cableTension + dt * 0.18);
       } else {
-        state.cableTension = Math.max(0, state.cableTension - dt * (unwinding ? 0.65 : 0.38));
+        state.cableTension = Math.max(0, state.cableTension - dt * (unwinding ? 0.75 : 0.55));
       }
     }
     updateHUD();
@@ -731,6 +738,7 @@
           player.y = py - player.h;
           player.vy = 0;
           player.onGround = true;
+          if (p.dx) player.x += p.dx; // carry player smoothly on moving platforms
           break;
         }
       }
